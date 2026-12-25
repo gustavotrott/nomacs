@@ -298,18 +298,18 @@ const QString finder = QStringLiteral("Finder");
 
 Order toSortOrder(const QString &key, std::optional<bool> ascending = {})
 {
-    int mode;
+    SortMode mode;
     bool defaultAscending = false; // Finder shows newest/biggest first
 
     if (key == "name" || key == "none" || key == "grid") { // unsorted icon view is not arranged, name is closest
-        mode = DkSettings::sort_filename;
+        mode = SortMode::filename;
         defaultAscending = true;
     } else if (key == "dateModified") {
-        mode = DkSettings::sort_date_modified;
+        mode = SortMode::date_modified;
     } else if (key == "dateCreated") {
-        mode = DkSettings::sort_date_created;
+        mode = SortMode::date_created;
     } else if (key == "size") {
-        mode = DkSettings::sort_file_size;
+        mode = SortMode::file_size;
     } else {
         // kind, dateAdded, dateLastOpened, label, ... have no nomacs equivalent
         return Order::makeUnsupported(finder, key);
@@ -483,7 +483,7 @@ DkFileManagerSortOrder fileManagerSortOrder(const QString &dirPath)
         order = defaultSortOrder(style);
 
     qInfo() << "[DkFileManagerSort]" << dir << "Finder view style:" << int(style) << "sort key:" << order.sortKey
-            << "status:" << order.status << "mode:" << order.sortMode << "dir:" << order.sortDir;
+            << "status:" << order.status << "mode:" << static_cast<int>(order.sortMode) << "dir:" << order.sortDir;
 
     return order;
 }

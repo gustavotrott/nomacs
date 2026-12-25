@@ -44,19 +44,19 @@ struct DkFileManagerSortOrder {
     };
 
     Status status = not_found;
-    int sortMode = DkSettings::sort_filename; // DkSettings::sortMode
-    int sortDir = DkSettings::sort_ascending; // DkSettings::sortDir
+    SortMode sortMode = SortMode::filename;
+    Qt::SortOrder sortDir = Qt::AscendingOrder;
     QString fileManager; // e.g. "Finder", "Explorer", "Nautilus"
     QString sortKey; // the file manager's name of the sort key, for messages
 
-    static DkFileManagerSortOrder make(const QString &fileManager, const QString &sortKey, int sortMode, bool ascending)
+    static DkFileManagerSortOrder make(const QString &fileManager, const QString &sortKey, SortMode sortMode, bool ascending)
     {
         DkFileManagerSortOrder o;
         o.status = found;
         o.fileManager = fileManager;
         o.sortKey = sortKey;
         o.sortMode = sortMode;
-        o.sortDir = ascending ? DkSettings::sort_ascending : DkSettings::sort_descending;
+        o.sortDir = ascending ? Qt::AscendingOrder : Qt::DescendingOrder;
         return o;
     }
 

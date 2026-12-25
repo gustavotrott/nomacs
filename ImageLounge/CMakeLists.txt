@@ -3,6 +3,9 @@ cmake_minimum_required(VERSION 3.16)
 
 if(COMMAND cmake_policy)
     cmake_policy(SET CMP0003 NEW)
+    if(POLICY CMP0177)
+        cmake_policy(SET CMP0177 NEW)
+    endif()
 endif(COMMAND cmake_policy)
 
 project(nomacs)
@@ -12,7 +15,7 @@ include(GNUInstallDirs)
 # needed for soname
 set(NOMACS_VERSION_MAJOR 3)
 set(NOMACS_VERSION_MINOR 23)
-set(NOMACS_VERSION_PATCH 4)
+set(NOMACS_VERSION_PATCH 5)
 set(NOMACS_VERSION ${NOMACS_VERSION_MAJOR}.${NOMACS_VERSION_MINOR})
 set(NOMACS_FULL_VERSION ${NOMACS_VERSION}.${NOMACS_VERSION_PATCH})
 
@@ -26,6 +29,11 @@ add_definitions(-DNOMACS_VERSION="${NOMACS_VERSION}")
 
 set(BINARY_NAME ${CMAKE_PROJECT_NAME})
 set(NOMACS_BUILD_DIRECTORY ${CMAKE_BINARY_DIR})
+
+# enable -fvisibility=hidden by default to avoid symbol exports that could conflict with Qt plugins
+set(CMAKE_C_VISIBILITY_PRESET hidden)
+set(CMAKE_CXX_VISIBILITY_PRESET hidden)
+set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
 
 # if python is available, we can run additional build scripts (i.e. versioning)
 find_package(Python QUIET)
@@ -62,16 +70,6 @@ endif()
 # load paths from the user file if exists
 if(EXISTS ${CMAKE_SOURCE_DIR}/CMakeUserPaths.cmake)
     include(${CMAKE_SOURCE_DIR}/CMakeUserPaths.cmake)
-elseif(MSVC)
-    set(DEPENDENCY_PATH "" CACHE STRING "Select the path where all dependencies are built")
-
-    # windows needs some hints here...
-    if(NOT "${DEPENDENCY_PATH}" STREQUAL "")
-        set(CMAKE_PREFIX_PATH ${CMAKE_PREFIX_PATH} "${DEPENDENCY_PATH}/exiv2/")
-        set(CMAKE_PREFIX_PATH ${CMAKE_PREFIX_PATH} "${DEPENDENCY_PATH}/opencv/")
-        set(CMAKE_PREFIX_PATH ${CMAKE_PREFIX_PATH} "${DEPENDENCY_PATH}/quazip/")
-        set(CMAKE_PREFIX_PATH ${CMAKE_PREFIX_PATH} "${DEPENDENCY_PATH}/libraw/")
-    endif()
 endif()
 
 set(CMAKE_CXX_STANDARD 17)
@@ -140,7 +138,6 @@ include_directories(
     ${TIFF_CONFIG_DIR}
     ${QUAZIP_INCLUDE_DIR}
     ${QUAZIP_ZLIB_INCLUDE_DIR}
-    ${CMAKE_CURRENT_SOURCE_DIR}/3rdparty/libqpsd # needed for linux psd hack
     ${CMAKE_CURRENT_SOURCE_DIR}/3rdparty/drif
 )
 
@@ -218,6 +215,7 @@ endif()
 
 if(MSVC)
     include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/WinBuildTarget-qt6.cmake)
+    include(${CMAKE_CURRENT_SOURCE_DIR}/wix-installer/WinInstaller.cmake)
 elseif(APPLE)
     include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/MacBuildTarget.cmake)
 elseif(MINGW)

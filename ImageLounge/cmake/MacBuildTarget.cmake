@@ -45,7 +45,6 @@ target_link_libraries(
     ${TIFF_LIBRARIES}
     ${QUAZIP_LIBRARIES}
     ${ZLIB_LIBRARY}
-    ${LIBQPSD_LIBRARY}
 )
 
 set_target_properties(${BINARY_NAME} PROPERTIES COMPILE_FLAGS "-DDK_DLL_IMPORT -DNOMINMAX")
@@ -63,8 +62,6 @@ add_library(
     ${NOMACS_RCC}
     ${NOMACS_RC}
     ${QUAZIP_SOURCES}
-    ${LIBQPSD_SOURCES}
-    ${LIBQPSD_HEADERS}
 )
 target_link_libraries(
     ${DLL_CORE_NAME}
@@ -75,7 +72,7 @@ target_link_libraries(
     ${QUAZIP_LIBRARIES}
 )
 
-add_dependencies(${BINARY_NAME} ${DLL_CORE_NAME} ${QUAZIP_DEPENDENCY} ${LIBQPSD_LIBRARY})
+add_dependencies(${BINARY_NAME} ${DLL_CORE_NAME} ${QUAZIP_DEPENDENCY})
 
 target_link_libraries(
     ${BINARY_NAME}
@@ -98,7 +95,7 @@ target_link_libraries(
 
 target_link_libraries(${DLL_CORE_NAME} KDAB::kdsingleapplication)
 
-# CoreFoundation: read Finder sort settings (DkFinderSort)
+# CoreFoundation: read Finder sort settings (DkFileManagerSortMac)
 target_link_libraries(${DLL_CORE_NAME} "-framework CoreFoundation")
 
 # core flags
@@ -216,11 +213,11 @@ add_custom_target(
 
 # this macro must appear after add_subdirectory(<plugins-path>)
 macro(NMC_BUNDLE_COPY_PLUGINS)
-    get_target_property(PLUGIN_TARGETS nomacs_plugins MANUALLY_ADDED_DEPENDENCIES)
+    get_target_property(PLUGINS_TARGETS nomacs_plugins MANUALLY_ADDED_DEPENDENCIES)
 
     # naming convention for plugins output is "libxxx.dylib"
     set(PLUGINS_FILES "")
-    foreach(plugin_target ${PLUGIN_TARGETS})
+    foreach(plugin_target ${PLUGINS_TARGETS})
         list(APPEND PLUGINS_FILES "${CMAKE_CURRENT_BINARY_DIR}/nomacs-plugins/lib${plugin_target}.dylib")
     endforeach()
 
@@ -236,7 +233,7 @@ macro(NMC_BUNDLE_COPY_PLUGINS)
     add_dependencies(copy_bundle_plugins ${BINARY_NAME})
     add_dependencies(copy_bundle_plugins ${DLL_CORE_NAME})
 
-    foreach(plugin_target ${PLUGIN_TARGETS})
+    foreach(plugin_target ${PLUGINS_TARGETS})
         add_dependencies(copy_bundle_plugins ${plugin_target})
 
         # this works but also copies symlinks, so we have the following workaround

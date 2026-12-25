@@ -653,7 +653,6 @@ public:
     {
         return mSortActions;
     }
-    void updateSortActions() const;
 
     QVector<QAction *> openWithActions() const;
 

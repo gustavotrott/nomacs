@@ -1,15 +1,21 @@
+
 # Versioning nomacs
-For nomacs, we use old-school software versioning with ``MAJOR.MINOR.BUILD`` (i.e. 3.14.1449). We have elaborated our versioning system such that installer scripts, cmake and nomacs automatically have the same version.
+
+For nomacs, we use old-school software versioning with ``MAJOR.MINOR.PATCH`` (e.g. 3.14.1). We have elaborated our versioning system such that installer scripts, cmake and nomacs automatically have the same version.
 
 ## Updating the Version
 
 To change version that will appear in builds:
 - In `ImageLounge/CMakeLists.txt` change `NOMACS_VERSION_*`.
-- Change `scripts/utils/version.cache` to match.
+- `git grep <current-version>` to find all occurrences and update them.
 
 Everything else should update automatically when re-running cmake.
 
-## Scripts
+## Scripts [Outdated]
+
+Version incrementing is deprecated, all builds are published
+with the git hash as the absolute identifier and we do not track build system changes. If dependencies or build system changes require a new release, we bump the `PATCH` version instead.
+
 While [versionincrement.py](../../scripts/versionincrement.py) increments the current (globally used) nomacs version by updating [version.cache](../../scripts/utils/version.cache):
 ```bash
 python scripts/versionincrement.py 3.14

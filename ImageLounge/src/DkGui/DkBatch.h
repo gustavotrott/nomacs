@@ -34,6 +34,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "DkImageContainer.h"
 #include "DkImageLoader.h"
 #include "DkManipulators.h"
+#include "nmc_config.h"
 
 // Qt defines
 class QListView;
@@ -95,7 +96,7 @@ class DkSettingsWidget;
 class DkBatchPluginInterface;
 class DkRectWidget;
 
-class DkBatchContent : public DkWidget
+class DllCoreExport DkBatchContent : public DkWidget
 {
     Q_OBJECT
 
@@ -155,7 +156,7 @@ protected:
     DkBatchContent *mBatchContent = nullptr;
 };
 
-class DkInputTextEdit : public QTextEdit
+class DllCoreExport DkInputTextEdit : public QTextEdit
 {
     Q_OBJECT
 
@@ -183,7 +184,7 @@ protected:
     QList<int> mResultList;
 };
 
-class DkBatchInput : public DkBatchContent
+class DllCoreExport DkBatchInput : public DkBatchContent
 {
     Q_OBJECT
 
@@ -198,6 +199,8 @@ public:
 
     explicit DkBatchInput(DkThumbLoader *thumbLoader, QWidget *parent = nullptr, Qt::WindowFlags f = Qt::WindowFlags());
 
+    void setImageLoader(QSharedPointer<DkImageLoader> loader);
+    void ensureVisible(const QString &path);
     QString getDir() const;
     QStringList getSelectedFiles() const;
     QStringList getSelectedFilesBatch();
@@ -609,9 +612,7 @@ class DkBatchWidget : public DkWidget
     Q_OBJECT
 
 public:
-    explicit DkBatchWidget(DkThumbLoader *thumbLoader,
-                           const QString &currentDirectory = QString(),
-                           QWidget *parent = nullptr);
+    DkBatchWidget(DkThumbLoader *thumbLoader, QWidget *parent);
     ~DkBatchWidget() override;
 
     enum batchWidgets {
@@ -625,6 +626,8 @@ public:
         batchWidgets_end
     };
 
+    void setImageLoader(QSharedPointer<DkImageLoader> loader);
+    void ensureVisible(const QString &path);
     bool cancel();
 
 public slots:
@@ -666,8 +669,6 @@ protected:
 
     QStackedLayout *mCentralLayout = nullptr;
     int mCurrentIndex = 0;
-
-    QString mCurrentDirectory;
 
     DkBatchProcessing *mBatchProcessing = nullptr;
 

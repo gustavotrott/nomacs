@@ -43,6 +43,7 @@
 #include <QFileInfo>
 #include <QMainWindow>
 #include <QMessageBox>
+#include <QMimeData>
 #include <QMimeDatabase>
 #include <QMouseEvent>
 #include <QNetworkAccessManager>
@@ -58,6 +59,7 @@
 #include <qmath.h>
 
 #include <algorithm>
+#include <cstdlib>
 
 #include <exiv2/version.hpp>
 
@@ -494,8 +496,8 @@ QStringList DkUtils::getAppDataSearchPaths()
 
     // standard locations do not include any path within AppImage
     if (qEnvironmentVariableIsSet("APPIMAGE")) {
-        paths << QString("%1/../share/%2/%3") // AppImage structure is like /usr/local
-                     .arg(appDirPath)
+        paths << QString("%1/usr/share/%2/%3") // AppImage structure is like /usr/local
+                     .arg(qEnvironmentVariable("APPDIR"))
                      .arg(qApp->organizationName())
                      .arg(qApp->applicationName());
     }
@@ -1092,40 +1094,6 @@ QString DkUtils::colorToString(const QColor &col)
         + "," + QString::number((float)col.alpha() / 255.0f * 100.0f) + "%)";
 }
 
-QStringList DkUtils::filterStringList(const QString &query, const QStringList &list)
-{
-    // white space is the magic thingy
-    QStringList queries = query.split(" ");
-    QStringList resultList = list;
-
-    for (int idx = 0; idx < queries.size(); idx++) {
-        // Detect and correct special case where a space is leading or trailing the search term - this should be
-        // significant
-        if (idx == 0 && queries.size() > 1 && queries[idx].size() == 0)
-            queries[idx] = " " + queries[idx + 1];
-        if (idx == queries.size() - 1 && queries.size() > 2 && queries[idx].size() == 0)
-            queries[idx] = queries[idx - 1] + " ";
-        // The queries will be repeated, but this is okay - it will just be matched both with and without the space.
-        resultList = resultList.filter(queries[idx], Qt::CaseInsensitive);
-        qDebug() << "query: " << queries[idx];
-    }
-
-    // if string match returns nothing -> try a regexp
-    if (resultList.empty()) {
-        QRegularExpression regExp(query);
-        resultList = list.filter(regExp);
-
-        if (resultList.empty()) {
-            QString wildcardExp = QRegularExpression::wildcardToRegularExpression(query);
-            QRegularExpression re(QRegularExpression::anchoredPattern(wildcardExp),
-                                  QRegularExpression::CaseInsensitiveOption);
-            resultList = list.filter(re);
-        }
-    }
-
-    return resultList;
-}
-
 bool DkUtils::moveToTrash(const QStringList &files)
 {
     bool yesToAll = false;
@@ -1252,7 +1220,11 @@ QString DkUtils::cleanFraction(const QString &frac)
 
         // if exposure time is less than a second -> compute the gcd for nice values (1/500 instead of 2/1000)
         if (nom != 0 && denom != 0) {
-            int gcd = DkMath::gcd(denom, nom);
+            // DkMath::gcd() can be negative; keep the sign on the numerator (-1/3 instead of 1/-3)
+            int gcd = std::abs(DkMath::gcd(denom, nom));
+            if (denom < 0) {
+                gcd = -gcd;
+            }
             cleanFrac = QString::number(nom / gcd);
 
             // do not show fractions like 9/1 -> it is more natural to write 9 in these cases
@@ -1284,9 +1256,72 @@ QString DkUtils::resolveFraction(const QString &frac)
     return result;
 }
 
+QList<QUrl> DkUtils::findUrlsInMimeData(const QMimeData *mimeData)
+{
+    if (!mimeData) {
+        return {};
+    }
+    if (mimeData->hasUrls()) {
+        return filterLoadableUrls(mimeData->urls());
+    }
+    if (mimeData->hasText()) {
+        return findUrlsInTextNewline(mimeData->text());
+    }
+    return {};
+}
+
+QUrl DkUtils::toLoadableUrl(const QUrl &url)
+{
+    static const QStringList supportedSchemes = QNetworkAccessManager{}.supportedSchemes();
+
+    if (!url.isValid()) {
+        qWarning() << "[findUrls] invalid url:" << url;
+        return {};
+    }
+
+    QString path;
+    if (url.isLocalFile()) {
+        path = url.toLocalFile();
+    } else if (url.scheme() == "vscode-resource") {
+        // allow drops from VSCode (i.e. images in README files)
+        path = url.path();
+    } else if (supportedSchemes.contains(url.scheme())) {
+        return url; // remote url, downloaded when loading
+    } else {
+        // e.g. blob: urls browsers add next to a copied image
+        qWarning() << "[findUrls] unsupported scheme:" << url;
+        return {};
+    }
+
+    DkFileInfo fileInfo{path};
+    if (!fileInfo.exists()) {
+        // when random text is pasted we assume each line is a file,
+        // prevent opening a zillion tabs in this case
+        qWarning() << "[findUrls] path does not exist:" << path;
+        return {};
+    }
+    path = fileInfo.path(); // allow fileinfo to clean up the path
+    if (url.hasFragment()) {
+        // toLocalFile() drops fragment, but it to points to zip member
+        path += u'#' + url.fragment();
+    }
+    return QUrl::fromLocalFile(path);
+}
+
+QList<QUrl> DkUtils::filterLoadableUrls(const QList<QUrl> &urls)
+{
+    QList<QUrl> loadable;
+    for (const QUrl &url : urls) {
+        const QUrl loadableUrl = toLoadableUrl(url);
+        if (loadableUrl.isValid()) {
+            loadable.append(loadableUrl);
+        }
+    }
+    return loadable;
+}
+
 QList<QUrl> DkUtils::findUrlsInTextNewline(QString text)
 {
-    static auto supportedSchemes = QNetworkAccessManager{}.supportedSchemes();
     QList<QUrl> urls;
     const QStringList lines = text.split(QRegularExpression("\n|\r\n|\r"));
     for (QString line : lines) {
@@ -1320,29 +1355,8 @@ QList<QUrl> DkUtils::findUrlsInTextNewline(QString text)
         // use AssumeLocalFile to support odd file names
         // this will not deduce a non-file scheme from url-like text
         QUrl url = QUrl::fromUserInput(line, QDir::currentPath(), QUrl::AssumeLocalFile);
+        url = toLoadableUrl(url);
         if (!url.isValid()) {
-            qWarning() << "[findUrls] invalid url:" << line;
-            continue;
-        }
-
-        bool isFile = url.isLocalFile();
-        if (isFile) {
-            QString path = url.toLocalFile();
-            DkFileInfo fileInfo{path};
-            if (!fileInfo.exists()) {
-                // when random text is pasted we assume each line is a file,
-                // prevent opening a zillion tabs in this case
-                qWarning() << "[findUrls] path does not exist:" << path;
-                continue;
-            }
-            path = fileInfo.path(); // allow fileinfo to clean up the path
-            if (url.hasFragment()) {
-                // toLocalFile() drops fragment, but it to points to zip member
-                path += u'#' + url.fragment();
-            }
-            url = QUrl::fromLocalFile(path);
-        } else if (!supportedSchemes.contains(url.scheme())) {
-            qWarning() << "[findUrls] unsupported scheme:" << url;
             continue;
         }
 

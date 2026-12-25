@@ -38,6 +38,7 @@
 #include <QDebug>
 #include <QMainWindow>
 #include <QMovie>
+#include <QScopedValueRollback>
 #include <QScrollBar>
 #include <QShortcut>
 #include <QSvgRenderer>
@@ -104,7 +105,7 @@ DkBaseViewPort::DkBaseViewPort(bool inDialog, QWidget *parent)
     connect(horizontalScrollBar(), &QScrollBar::valueChanged, this, &DkBaseViewPort::scrollHorizontally);
 
     mHideCursorTimer = new QTimer(this);
-    mHideCursorTimer->setInterval(1000);
+    mHideCursorTimer->setInterval(3000);
     connect(mHideCursorTimer, &QTimer::timeout, this, &DkBaseViewPort::hideCursor);
 }
 
@@ -292,7 +293,7 @@ void DkBaseViewPort::stopBlockZooming()
 void DkBaseViewPort::setImage(const QImage &newImg)
 {
     mImgStorage.setImage(newImg);
-    mImgRect = QRectF(QPointF(), getImageSize());
+    // mImgRect = QRectF(QPointF(), getImageSize());
     const bool kz = DkSettingsManager::param().display().keepZoom;
     updateImageMatrix(kz ? DkSettings::zoom_keep_same_size : DkSettings::zoom_never_keep);
     update();
@@ -503,18 +504,20 @@ void DkBaseViewPort::mouseMoveEvent(QMouseEvent *event)
         if (event->modifiers() == mCtrlMod && event->modifiers() != mAltMod) {
             setCursor(Qt::CrossCursor);
             // DkStatusBarManager::instance().show(true, false);
-        } else if (mWorldMatrix.m11() > 1 && !imageInside())
+        } else if (mWorldMatrix.m11() > 1 && !imageInside()) {
             setCursor(Qt::OpenHandCursor);
-        else {
-            if (!DkSettingsManager::param().app().showStatusBar)
+        } else {
+            if (!DkSettingsManager::param().app().showStatusBar) {
                 DkStatusBarManager::instance().show(false, false);
+            }
 
             if (cursor().shape() != Qt::ArrowCursor)
                 unsetCursor();
         }
 
-        if (window()->isFullScreen())
-            mHideCursorTimer->start(3000);
+        if (window()->isFullScreen()) {
+            mHideCursorTimer->start();
+        }
     }
 
     QWidget::mouseMoveEvent(event);
@@ -848,9 +851,17 @@ void DkBaseViewPort::controlImagePosition()
     }
     translateViewInWidgetCoords(tX, tY);
 
-    // update scene size (this is needed to make the scroll area work)
+    // Update scene rect, this is needed for scrollbars to function
     if (DkSettingsManager::instance().param().display().showScrollBars) {
-        setSceneRect(getImageViewRect());
+        QRectF sr = getImageViewRect();
+        if (!sceneRect().isValid()) {
+            // The first time we set scene rect it needs xy={0,0} or else
+            // scrollbars aren't correctly initialized
+            QScopedValueRollback rollback(mSettingSceneRect, true);
+            setSceneRect(QRectF{0, 0, sr.width(), sr.height()});
+        }
+        QScopedValueRollback rollback(mSettingSceneRect, true);
+        setSceneRect(sr);
     }
 
     emit imageUpdated();
@@ -896,11 +907,17 @@ void DkBaseViewPort::changeCursor()
 
 void DkBaseViewPort::scrollHorizontally(int val)
 {
+    if (mSettingSceneRect) { // setSceneRect() adjusts scrollbars, prevent recursion
+        return;
+    }
     moveViewInWidgetCoords(QPointF(-val, 0.0f));
 }
 
 void DkBaseViewPort::scrollVertically(int val)
 {
+    if (mSettingSceneRect) {
+        return;
+    }
     moveViewInWidgetCoords(QPointF(0.0f, -val));
 }
 

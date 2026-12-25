@@ -48,13 +48,13 @@ static DkFileManagerSortOrder toSortOrder(const SORTCOLUMN &column)
     const bool ascending = column.direction != SORT_DESCENDING;
 
     if (IsEqualPropertyKey(key, PKEY_ItemNameDisplay))
-        return DkFileManagerSortOrder::make(fileManagerName(), "name", DkSettings::sort_filename, ascending);
+        return DkFileManagerSortOrder::make(fileManagerName(), "name", SortMode::filename, ascending);
     if (IsEqualPropertyKey(key, PKEY_Size))
-        return DkFileManagerSortOrder::make(fileManagerName(), "size", DkSettings::sort_file_size, ascending);
+        return DkFileManagerSortOrder::make(fileManagerName(), "size", SortMode::file_size, ascending);
     if (IsEqualPropertyKey(key, PKEY_DateCreated))
-        return DkFileManagerSortOrder::make(fileManagerName(), "created", DkSettings::sort_date_created, ascending);
+        return DkFileManagerSortOrder::make(fileManagerName(), "created", SortMode::date_created, ascending);
     if (IsEqualPropertyKey(key, PKEY_DateModified))
-        return DkFileManagerSortOrder::make(fileManagerName(), "modified", DkSettings::sort_date_modified, ascending);
+        return DkFileManagerSortOrder::make(fileManagerName(), "modified", SortMode::date_modified, ascending);
 
     // the localized column title, to tell the user what is not supported
     QString title;

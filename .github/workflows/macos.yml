@@ -4,14 +4,14 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - master
+      - main
     paths-ignore:
       - appveyor.yml
       - .github/workflows/docker.yml
       - .github/workflows/linux.yml
   pull_request:
     branches:
-      - master
+      - main
     paths-ignore:
       - appveyor.yml
       - .github/workflows/docker.yml
@@ -25,11 +25,11 @@ jobs:
       max-parallel: 1
       matrix:
         runner:
-          - name: macos-15-intel # github-hosted runner name
-            packages: googletest exiv2 create-dmg
-            arch: intel
-            arch_flags: # cmake flags
-            homebrew-opt: "/usr/local/opt" # root of qt_dir
+          #- name: macos-15-intel # github-hosted runner name
+          #  packages: googletest exiv2 create-dmg
+          #  arch: intel
+          #  arch_flags: # cmake flags
+          #  homebrew-opt: "/usr/local/opt" # root of qt_dir
 
           - name: macos-15
             packages: googletest exiv2 create-dmg

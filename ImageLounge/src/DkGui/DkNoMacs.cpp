@@ -273,18 +273,6 @@ void DkNoMacs::createActions()
     connect(am.action(DkActionManager::file_recursive), &QAction::triggered, this, &DkNoMacs::setRecursiveScan);
     connect(am.action(DkActionManager::file_exit), &QAction::triggered, this, &DkNoMacs::close);
 
-    connect(am.action(DkActionManager::sort_filename), &QAction::triggered, this, &DkNoMacs::changeSorting);
-    connect(am.action(DkActionManager::sort_file_size), &QAction::triggered, this, &DkNoMacs::changeSorting);
-    connect(am.action(DkActionManager::sort_date_created), &QAction::triggered, this, &DkNoMacs::changeSorting);
-    connect(am.action(DkActionManager::sort_date_modified), &QAction::triggered, this, &DkNoMacs::changeSorting);
-    connect(am.action(DkActionManager::sort_from_file_manager),
-            &QAction::triggered,
-            this,
-            &DkNoMacs::setSortFromFileManager);
-    connect(am.action(DkActionManager::sort_random), &QAction::triggered, this, &DkNoMacs::changeSorting);
-    connect(am.action(DkActionManager::sort_ascending), &QAction::triggered, this, &DkNoMacs::changeSorting);
-    connect(am.action(DkActionManager::sort_descending), &QAction::triggered, this, &DkNoMacs::changeSorting);
-
     connect(am.action(DkActionManager::panel_menubar), &QAction::toggled, this, [this](bool checked) {
         auto appMode = DkSettingsManager::param().app().currentAppMode;
         // frameless and fullscreen hide by default, so toggling menubar visiblity should not be permanent.
@@ -315,7 +303,7 @@ void DkNoMacs::createActions()
     connect(am.action(DkActionManager::view_fullscreen), &QAction::triggered, this, &DkNoMacs::toggleFullScreen);
     connect(am.action(DkActionManager::view_frameless), &QAction::toggled, this, &DkNoMacs::restartFrameless);
     connect(am.action(DkActionManager::panel_transfertoolbar),
-            &QAction::toggled,
+            &QAction::triggered,
             this,
             &DkNoMacs::restartWithPseudoColor);
     connect(am.action(DkActionManager::view_opacity_change), &QAction::triggered, this, &DkNoMacs::showOpacityDialog);
@@ -381,6 +369,7 @@ void DkNoMacs::closeEvent(QCloseEvent *event)
     }
 
     if (!DkSettingsManager::param().app().privateMode) {
+        // unload "global" plugins that stay open when switching images
         bool saveTabs = false;
 
         if (cw->getTabs().size() > 1) {
@@ -434,6 +423,10 @@ void DkNoMacs::closeEvent(QCloseEvent *event)
         settings.setValue(mThumbsDock->objectName(), QMainWindow::dockWidgetArea(mThumbsDock));
 
     nmc::DkSettingsManager::param().save();
+
+    // close global plugins like CompositeImage so they can save their settings
+    // do this after main settings are saved so a bad plugin won't cause a problem
+    (void)cw->getViewPort()->getController()->closePlugin(false, true);
 
     QMainWindow::closeEvent(event);
 }
@@ -769,6 +762,13 @@ void DkNoMacs::fitFrame()
     if (!getTabWidget()->getViewPort())
         return;
 
+    // in fullscreen/frameless the window needs to fill the screen
+    if (isFullScreen() || objectName() == "DkNomacsFrameless") {
+        return;
+    }
+    if (isMaximized()) {
+        showNormal();
+    }
     auto vp = getTabWidget()->getViewPort();
 
     QRectF viewRect = vp->getImageViewRect();
@@ -1318,78 +1318,39 @@ void DkNoMacs::openFileEvent(const QString &filePath)
     centralWidget->loadUnique(filePath, newTab);
 }
 
-void DkNoMacs::find(bool filterAction)
+void DkNoMacs::find()
 {
-    if (!getTabWidget()->getCurrentImageLoader())
-        return;
+    auto centralWidget = getTabWidget();
+    auto loader = centralWidget->getCurrentImageLoader();
+    Q_ASSERT(loader);
 
-    if (filterAction) {
-        int db = (QObject::sender() == DkActionManager::instance().action(DkActionManager::tools_filter))
-            ? DkSearchDialog::filter_button
-            : DkSearchDialog::find_button;
-        qDebug() << "default button: " << db;
-        auto *searchDialog = new DkSearchDialog(this);
-        searchDialog->setDefaultButton(db);
-
-        searchDialog->setFiles(getTabWidget()->getCurrentImageLoader()->getFileNames());
-        searchDialog->setPath(getTabWidget()->getCurrentImageLoader()->getDirPath());
-
-        connect(searchDialog,
-                &DkSearchDialog::filterSignal,
-                getTabWidget()->getCurrentImageLoader().data(),
-                &DkImageLoader::setFolderFilter);
-        connect(searchDialog, &DkSearchDialog::loadFileSignal, this, [this](const QString &path) {
-            getTabWidget()->load(path);
-        });
-        int answer = searchDialog->exec();
-
-        DkActionManager::instance()
-            .action(DkActionManager::tools_filter)
-            ->setChecked(answer == DkSearchDialog::filter_button);
-    } else {
-        // remove the filter
-        getTabWidget()->getCurrentImageLoader()->setFolderFilter(QString());
-    }
-}
-
-void DkNoMacs::changeSorting(bool change)
-{
-    // TODO: move to image loader?!
-
-    if (change) {
-        QString senderName = QObject::sender()->objectName();
-
-        if (senderName == "sort_filename")
-            DkSettingsManager::param().global().sortMode = DkSettings::sort_filename;
-        else if (senderName == "sort_file_size")
-            DkSettingsManager::param().global().sortMode = DkSettings::sort_file_size;
-        else if (senderName == "sort_date_created")
-            DkSettingsManager::param().global().sortMode = DkSettings::sort_date_created;
-        else if (senderName == "sort_date_modified")
-            DkSettingsManager::param().global().sortMode = DkSettings::sort_date_modified;
-        else if (senderName == "sort_random")
-            DkSettingsManager::param().global().sortMode = DkSettings::sort_random;
-        else if (senderName == "sort_ascending")
-            DkSettingsManager::param().global().sortDir = DkSettings::sort_ascending;
-        else if (senderName == "sort_descending")
-            DkSettingsManager::param().global().sortDir = DkSettings::sort_descending;
-
-        if (getTabWidget()->getCurrentImageLoader())
-            getTabWidget()->getCurrentImageLoader()->sort();
+    // search dialog is used for both find and filter
+    // - if by find action, filter is cleared first, dialog is always shown
+    // - if by filter action, filter is cleared (off state) or dialog shown
+    QAction *filterAction = DkActionManager::instance().action(DkActionManager::tools_filter);
+    bool filterMode = sender() == filterAction;
+    if (!loader->folderFilter().isEmpty()) {
+        loader->setFolderFilter(QString{});
+        if (filterMode) {
+            return;
+        }
     }
 
-    DkActionManager::instance().updateSortActions();
-}
+    auto *searchDialog = new DkSearchDialog(this);
+    if (filterMode) {
+        filterAction->setChecked(false); // if dialog is cancelled, do not leave toggled on
+        searchDialog->setMode(DkSearchDialog::Mode::filter);
+    }
 
-void DkNoMacs::setSortFromFileManager(bool fromFileManager)
-{
-    DkSettingsManager::param().global().sortFromFileManager = fromFileManager;
+    DkFileInfoList files;
+    for (auto &imgC : loader->getImages()) {
+        files += imgC->fileInfo();
+    }
+    searchDialog->setFiles(files);
 
-    auto loader = getTabWidget()->getCurrentImageLoader();
-    if (fromFileManager && loader && loader->applyFileManagerSortOrder())
-        loader->sort();
-
-    DkActionManager::instance().updateSortActions();
+    connect(searchDialog, &DkSearchDialog::filterSignal, loader.data(), &DkImageLoader::setFolderFilter);
+    connect(searchDialog, &DkSearchDialog::loadFileSignal, centralWidget, &DkCentralWidget::loadSearchResult);
+    (void)searchDialog->exec();
 }
 
 void DkNoMacs::goTo()
@@ -1473,7 +1434,7 @@ void DkNoMacs::aboutDialog()
 
 void DkNoMacs::openDocumentation()
 {
-    QString url = QString("https://nomacs.org/docs/getting-started/introduction/");
+    QString url = QString("https://nomacs.github.io/docs/getting-started/introduction/");
     QDesktopServices::openUrl(QUrl(url));
 }
 
@@ -1553,6 +1514,9 @@ void DkNoMacs::loadRecursion()
 void DkNoMacs::restartWithPseudoColor(bool contrast)
 {
     qDebug() << "contrast: " << contrast;
+
+    // Restore the previous check state in case the restart is cancelled.
+    DkActionManager::instance().action(DkActionManager::panel_transfertoolbar)->setChecked(!contrast);
 
     QString exe = QApplication::applicationFilePath();
     QStringList args;
@@ -1843,7 +1807,8 @@ void DkNoMacs::checkForUpdate(bool silent)
     // do we really need to check for update?
     if (!silent
         || (!DkSettingsManager::param().sync().updateDialogShown
-            && QDate::currentDate() > DkSettingsManager::param().sync().lastUpdateCheck
+            // check once per week (6+1) days
+            && QDate::currentDate() > DkSettingsManager::param().sync().lastUpdateCheck.addDays(6)
             && DkSettingsManager::param().sync().checkForUpdates)) {
         DkTimer dt;
 
@@ -1938,14 +1903,18 @@ void DkNoMacs::startSetup(QString filePath)
         qDebug() << "file does not exist";
     if (!QDesktopServices::openUrl(QUrl::fromLocalFile(filePath))) {
         QString msg = tr("Unable to install new version<br>") + tr("You can download the new version from our web page")
-            + "<br><a href=\"https://nomacs.org/docs/getting-started/installation/\">www.nomacs.org</a><br>";
+            + "<br><a href=\"https://github.com/nomacs/nomacs/releases\">github.com/nomacs/nomacs</a><br>";
         showUpdaterMessage(msg, "update");
+    } else {
+        // clear updateDialogShown so future update checks are allowed
+        DkSettingsManager::param().sync().updateDialogShown = false;
+        DkSettingsManager::param().save();
     }
 }
 
 void DkNoMacs::updateTranslations()
 {
-    QUrl url("https://github.com/nomacs/nomacs/blob/master/ImageLounge/manuals/Translation.md");
+    QUrl url("https://github.com/nomacs/nomacs/blob/main/ImageLounge/manuals/Translation.md");
     QDesktopServices::openUrl(url);
     return;
 
@@ -2130,21 +2099,24 @@ DkNoMacsFrameless::DkNoMacsFrameless(QWidget *parent, Qt::WindowFlags flags)
     setObjectName("DkNoMacsFrameless");
     DkSettingsManager::param().app().appMode = DkSettings::mode_frameless;
 
-    setWindowFlags(Qt::FramelessWindowHint);
+    Qt::WindowFlags windowFlags = Qt::FramelessWindowHint; // disable window border/chrome
+#ifdef Q_OS_MACOS
+    windowFlags |= Qt::NoDropShadowWindowHint; // fixes shadow artifacts when dragging
+#endif
+    setWindowFlags(windowFlags);
     setAttribute(Qt::WA_TranslucentBackground, true); // request backing store with an alpha channel
 
     //
-    // On Wayland and Xorg, click-through on frameless background is only
+    // On Wayland, Xorg, and macOS, click-through on frameless background is only
     // possible if we use setMask() since these window managers do not hit-test
-    // the backing store like Windows and macOS.
+    // the backing store like Windows.
     //
-    // On Xorg, setMask() happens immediately and masks painting and mouse
+    // On Xorg/macOS, setMask() happens immediately and masks painting and mouse
     // events. On Wayland, it only masks input events and seems to be delayed
     // until the next wl_surface.commit() which won't always happen immediately.
     //
     QString platform = qApp->platformName();
-    mIsWayland = platform == "wayland";
-    mUseWindowMask = mIsWayland || platform == "xcb";
+    mUseWindowMask = platform == "wayland" || platform == "xcb" || platform == "cocoa";
 
     // setMask() is coalesced to one time after painting finishes
     // if we try doing this at the end of paintEvent()
@@ -2154,7 +2126,7 @@ DkNoMacsFrameless::DkNoMacsFrameless(QWidget *parent, Qt::WindowFlags flags)
     mWindowMaskTimer->setSingleShot(true);
     connect(mWindowMaskTimer, &QTimer::timeout, this, [this]() {
         windowHandle()->setMask(mWindowMask);
-        if (mIsWayland) {
+        if (qApp->platformName() == "wayland") {
             // Qt bug?: sometimes setMask() doesn't commit wayland surface so mask has no effect
             // Workaround: ensure wl_surface.commit() here. update() also does this,
             // but requires another repaint
@@ -2217,6 +2189,9 @@ bool DkNoMacsFrameless::event(QEvent *event)
                 QRegion windowMask = this->rect();
                 windowMask -= tabWidget->geometry(); // subtract transparent content area
                 windowMask += tabWidget->getFramelessMask(); // add region opaque for input
+                if (mQuickAccessEdit && mQuickAccessEdit->isVisible()) {
+                    windowMask += mQuickAccessEdit->geometry();
+                }
                 windowMask &= this->rect(); // clip to window
                 newMask = windowMask;
             }
@@ -2231,10 +2206,11 @@ bool DkNoMacsFrameless::event(QEvent *event)
             // is not applied until 100ms after the last paint event.
             mWindowMaskTimer->start(100);
 
-            // On Xorg setMask() also determines the painted region, so the mask we
+            // On Xorg/macOS setMask() also determines the painted region, so the mask we
             // previously set clips the current repaint. So reset it before paint events are computed.
             // On Wayland this has no effect since setMask() only affects input events.
-            if (!mIsWayland) {
+            QString platform = qApp->platformName();
+            if (platform == "xcb" || platform == "cocoa") {
                 windowHandle()->setMask(this->rect());
             }
         }
@@ -2246,12 +2222,14 @@ bool DkNoMacsFrameless::event(QEvent *event)
 void DkNoMacsFrameless::paintEvent(QPaintEvent *event)
 {
     // uncomment to debug the mask and set nomacs background to semitransparent to see it
-    // if (mUseWindowMask) {
-    //     QPainter painter(this);
-    //     for (auto &r : mWindowMask.rects()) {
-    //         painter.fillRect(r, QColor{0, 255, 0, 200});
-    //     }
-    // }
+    static bool debugMask = qEnvironmentVariableIsSet("NOMACS_DEBUG_INPUTMASK");
+    if (mUseWindowMask && debugMask) {
+        QPainter painter(this);
+        painter.save();
+        painter.setClipRegion(mWindowMask);
+        painter.fillRect(event->rect(), QColor{0, 255, 0, 200});
+        painter.restore();
+    }
 
     // paint background color behind main window docks etc
     const QRegion mask = QRegion(event->rect()).subtracted(centralWidget()->geometry());
@@ -2345,18 +2323,25 @@ DkNoMacsContrast::DkNoMacsContrast(QWidget *parent, Qt::WindowFlags flags)
     init();
 
     // add toolbar to after the main toolbar
-    DkToolBarManager::inst().createTransferToolBar();
+    DkToolBarManager &toolBars = DkToolBarManager::inst();
+    toolBars.createTransferToolBar();
     DkViewPortContrast *vp = dynamic_cast<DkViewPortContrast *>(cw->getViewPort());
     vp->connectActions();
 
     setAcceptDrops(true);
     setMouseTracking(true); // receive mouse event everytime
 
-    // TODO: this should be checked but no event should be called
-    DkActionManager &am = DkActionManager::instance();
-    am.action(DkActionManager::panel_transfertoolbar)->blockSignals(true);
-    am.action(DkActionManager::panel_transfertoolbar)->setChecked(true);
-    am.action(DkActionManager::panel_transfertoolbar)->blockSignals(false);
+    QAction *modeAction = DkActionManager::instance().action(DkActionManager::panel_transfertoolbar);
+    modeAction->setChecked(true);
+
+    DkTransferToolBar *toolbar = toolBars.transferToolBar();
+    QAction *viewAction = toolbar->toggleViewAction();
+    // Qt normally hides the toolbar on activation. Pseudocolor changes mode on restart.
+    disconnect(viewAction, &QAction::triggered, toolbar, nullptr);
+    connect(viewAction, &QAction::triggered, this, [viewAction, modeAction](bool checked) {
+        viewAction->setChecked(!checked);
+        modeAction->trigger();
+    });
 }
 
 DkNoMacsContrast::~DkNoMacsContrast() = default;

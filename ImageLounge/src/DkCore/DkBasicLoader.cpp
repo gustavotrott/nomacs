@@ -43,6 +43,7 @@
 #include <QNetworkProxyFactory>
 #include <QNetworkReply>
 #include <QObject>
+#include <QPluginLoader>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QtConcurrentRun>
@@ -75,8 +76,6 @@
 #ifdef Q_OS_WIN
 #include <olectl.h>
 #pragma comment(lib, "oleaut32.lib")
-#else
-#include "qpsdhandler.h"
 #endif // Q_OS_WIN
 
 #include <filesystem>
@@ -280,7 +279,6 @@ bool DkBasicLoader::loadGeneral(const QString &filePath, QSharedPointer<QByteArr
                                               "iiq",
                                               "raf"};
     static const QList<QByteArray> tiffFormats{"tif", "tiff"};
-    static const QList<QByteArray> psdFormats{"psb", "psd"};
     static const QList<QByteArray> jpegFormats{"jpg", "jpeg"};
 
     //
@@ -288,9 +286,8 @@ bool DkBasicLoader::loadGeneral(const QString &filePath, QSharedPointer<QByteArr
     //
     // - RAW must precede TIFF (most RAW formats use TIFF container)
     // - Qt should get first attempt as it is more actively maintained (in case of future CVEs etc)
-    // - Qt 5.15 TGA plugin cannot read some TGAs correctly, and won't report an error, so try ours first
+    // - kimg_tga before Qt to prevent Qt tga from overriding it, which has poor format support
     // - tiff after Qt as that also has support
-    // - psd after Qt as KImageFormats has support
     // - roh/vec go last since they are rarely used, I can't source a test file for either
     //
     // We prefer our RAW loader over KImageFormats
@@ -321,13 +318,9 @@ bool DkBasicLoader::loadGeneral(const QString &filePath, QSharedPointer<QByteArr
             loader = "raw";
     }
 #endif
-
-    // TGA loader adds variants unsupported in QT
-    // ideally, this comes after Qt loader fails, however 5.15 will
-    // fail silently and produce a bad image in certain cases
     if (loader.isNull() && suffix == "tga") {
-        if (loadTGA(mFile, img, ba))
-            loader = "tga";
+        if (loadTGA_KImageFormats(mFile, img, ba))
+            loader = "kimg_tga";
     }
 
     // Qt loader (by file extension match or by content (no suffix))
@@ -346,12 +339,6 @@ bool DkBasicLoader::loadGeneral(const QString &filePath, QSharedPointer<QByteArr
     if (loader.isNull() && tiffFormats.contains(suffix)) {
         if (loadTIFF(mFile, img, ba))
             loader = "tiff";
-    }
-
-    // PSD loader
-    if (loader.isNull() && psdFormats.contains(suffix)) {
-        if (loadPSD(mFile, img, ba))
-            loader = "psd";
     }
 
 #ifdef WITH_LIBRAW
@@ -604,15 +591,17 @@ bool DkBasicLoader::loadROH(const QString &filePath, QImage &img, QSharedPointer
     if (!ba || ba->isEmpty())
         return false;
 
-    int rohW = 4000;
-    int rohH = 2672;
+    const int rohW = 4000;
+    const int rohH = 2672;
+    if (ba->size() < (2 * rohW * rohH)) {
+        return false;
+    }
+
     unsigned char fByte; // first byte
     unsigned char sByte; // second byte
 
     const auto *pData = (const unsigned char *)ba->constData();
-    auto buffer = std::make_unique<unsigned char>(rohW * rohH);
-    if (!buffer || ba->size() < (2 * rohW * rohH))
-        return false;
+    auto buffer = std::make_unique<unsigned char[]>(rohW * rohH);
 
     auto *const buffPtr = buffer.get();
     for (long long i = 0; i < (rohW * rohH); i++) {
@@ -632,17 +621,47 @@ bool DkBasicLoader::loadROH(const QString &filePath, QImage &img, QSharedPointer
     return true;
 }
 
-bool DkBasicLoader::loadTGA(const QString &filePath, QImage &img, QSharedPointer<QByteArray> ba) const
+bool DkBasicLoader::loadTGA_KImageFormats(const QString &filePath, QImage &img, QSharedPointer<QByteArray> ba)
 {
-    if (!ba || ba->isEmpty())
-        ba = loadFileToBuffer(filePath);
+    static auto *plugin = []() -> QImageIOPlugin * {
+        const QStringList pluginPaths = QCoreApplication::libraryPaths();
+        for (const QString &pluginPath : pluginPaths) {
+            auto *loader = new QPluginLoader(pluginPath + "/imageformats/kimg_tga");
+            if (auto *p = qobject_cast<QImageIOPlugin *>(loader->instance())) {
+                return p;
+            }
+            delete loader;
+        }
+        return nullptr;
+    }();
 
-    tga::DkTgaLoader tl = tga::DkTgaLoader(ba);
+    if (!plugin) {
+        return false;
+    }
 
-    bool success = tl.load();
-    img = tl.image();
+    std::unique_ptr<QIODevice> device;
+    if (ba && !ba->isEmpty()) {
+        device = std::make_unique<QBuffer>(ba.get());
+    } else {
+        device = std::make_unique<QFile>(filePath);
+    }
 
-    return success;
+    if (!device->open(QIODevice::ReadOnly)) {
+        qWarning() << "[loadTGA] failed to  open file:" << device->errorString();
+        return false;
+    }
+
+    std::unique_ptr<QImageIOHandler> h{plugin->create(device.get(), "tga")};
+    if (!h) {
+        qWarning() << "[loadTGA] failed to create handler:" << filePath;
+        return false;
+    }
+    if (!h->canRead()) {
+        qWarning() << "[loadTGA] invalid or unsupported file:" << filePath;
+        return false;
+    }
+
+    return h->read(&img);
 }
 
 bool DkBasicLoader::loadRAW(const QString &filePath, QImage &img, QSharedPointer<QByteArray> ba, bool fast) const
@@ -657,41 +676,6 @@ bool DkBasicLoader::loadRAW(const QString &filePath, QImage &img, QSharedPointer
 
     return success;
 }
-
-#ifdef Q_OS_WIN
-bool DkBasicLoader::loadPSD(const QString &, QImage &, QSharedPointer<QByteArray>) const
-{
-    qWarning() << "built-in PSD loader unsupported on Windows, you will need a Qt plugin";
-    return false;
-}
-#else
-bool DkBasicLoader::loadPSD(const QString &filePath, QImage &img, QSharedPointer<QByteArray> ba) const
-{
-    // load from file?
-    std::unique_ptr<QIODevice> file;
-    if (!ba || ba->isEmpty()) {
-        file = std::make_unique<QFile>(filePath);
-    } else {
-        file = std::make_unique<QBuffer>(ba.data());
-    }
-
-    if (!file->open(QIODevice::ReadOnly)) {
-        qWarning() << "[PSD] failed to open file" << file->errorString();
-        return false;
-    }
-
-    QPsdHandler psdHandler;
-    psdHandler.setDevice(file.get()); // QFile is an IODevice
-    // psdHandler.setFormat(fileInfo.suffix().toLocal8Bit());
-
-    if (!psdHandler.canRead(file.get())) {
-        qWarning() << "[PSD] invalid psd file" << filePath;
-        return false;
-    }
-
-    return psdHandler.read(&img);
-}
-#endif // !Q_OS_WIN
 
 #ifndef WITH_LIBTIFF
 bool DkBasicLoader::loadTIFF(const QString &, QImage &, QSharedPointer<QByteArray>) const
@@ -2524,182 +2508,4 @@ QImage DkRawLoader::raw2Img(const LibRaw &iProcessor, cv::Mat &img) const
 }
 
 #endif
-
-// -------------------------------------------------------------------- DkTgaLoader
-namespace tga
-{
-DkTgaLoader::DkTgaLoader(QSharedPointer<QByteArray> ba)
-{
-    mBa = ba;
-}
-
-QImage DkTgaLoader::image() const
-{
-    return mImg;
-}
-
-bool DkTgaLoader::load()
-{
-    if (!mBa || mBa->isEmpty())
-        return false;
-
-    return load(mBa);
-}
-
-bool DkTgaLoader::load(QSharedPointer<QByteArray> ba)
-{
-    // this code is from: http://www.paulbourke.net/dataformats/tga/
-    // thanks!
-    Header header = {};
-
-    auto *dataC = (const uint8_t *)ba->data();
-
-    /* Display the header fields */
-    header.idlength = *dataC;
-    dataC++;
-    header.colourmaptype = *dataC;
-    dataC++;
-    header.datatypecode = *dataC;
-    dataC++;
-
-    auto *dataS = (const uint16_t *)dataC;
-
-    header.colourmaporigin = *dataS;
-    dataS++;
-    header.colourmaplength = *dataS;
-    dataS++;
-    dataC = (const uint8_t *)dataS;
-    header.colourmapdepth = *dataC;
-    dataC++;
-    dataS = (const uint16_t *)dataC;
-    header.x_origin = *dataS;
-    dataS++;
-    header.y_origin = *dataS;
-    dataS++;
-    header.width = *dataS;
-    dataS++;
-    header.height = *dataS;
-    dataS++;
-    dataC = (const uint8_t *)dataS;
-    header.bitsperpixel = *dataC;
-    dataC++;
-    header.imagedescriptor = *dataC;
-    dataC++;
-
-#ifdef _DEBUG
-    qDebug() << "TGA Header ------------------------------";
-    qDebug() << "ID length:         " << (int)header.idlength;
-    qDebug() << "Colourmap type:    " << (int)header.colourmaptype;
-    qDebug() << "Image type:        " << (int)header.datatypecode;
-    qDebug() << "Colour map offset: " << header.colourmaporigin;
-    qDebug() << "Colour map length: " << header.colourmaplength;
-    qDebug() << "Colour map depth:  " << (int)header.colourmapdepth;
-    qDebug() << "X origin:          " << header.x_origin;
-    qDebug() << "Y origin:          " << header.y_origin;
-    qDebug() << "Width:             " << header.width;
-    qDebug() << "Height:            " << header.height;
-    qDebug() << "Bits per pixel:    " << (int)header.bitsperpixel;
-    qDebug() << "Descriptor:        " << (int)header.imagedescriptor;
-#endif
-
-    /* What can we handle */
-    if (header.datatypecode != 2 && header.datatypecode != 10) {
-        qWarning() << "[TGA] Can only handle image type 2 and 10";
-        return false;
-    }
-
-    if (header.bitsperpixel != 16 && header.bitsperpixel != 24 && header.bitsperpixel != 32) {
-        qWarning() << "[TGA] Can only handle pixel depths of 16, 24, and 32";
-        return false;
-    }
-
-    if (header.colourmaptype != 0 && header.colourmaptype != 1) {
-        qWarning() << "[TGA] Can only handle colour map types of 0 and 1";
-        return false;
-    }
-
-    auto *pixels = new Pixel[header.width * header.height * sizeof(Pixel)];
-
-    if (!pixels) {
-        qWarning() << "[TGA] could not allocate" << header.width * header.height * sizeof(Pixel) / 1024 << "KB";
-        return false;
-    }
-
-    ///* Skip over unnecessary stuff */
-    int skipover = header.idlength;
-    skipover += header.colourmaptype * header.colourmaplength;
-    dataC += skipover;
-
-    /* Read the image */
-    const int bytes2read = header.bitsperpixel / 8;
-    unsigned char p[5] = {}; // one pixel: up to 4 bytes (32-bits pixel), +1 for RLE compression
-
-    if (bytes2read > 4) // we already checked bitsperpixel, but make this more obvious
-        return false;
-
-    for (int n = 0; n < header.width * header.height;) {
-        if (header.datatypecode == 2) { /* Uncompressed */
-            for (int bi = 0; bi < bytes2read; bi++, dataC++)
-                p[bi] = *dataC;
-
-            mergeBytes(&(pixels[n]), p, bytes2read);
-            n++;
-        } else if (header.datatypecode == 10) { /* Compressed */
-
-            for (int bi = 0; bi < bytes2read + 1; bi++, dataC++)
-                p[bi] = *dataC;
-
-            int j = p[0] & 0x7f;
-            mergeBytes(&(pixels[n]), &(p[1]), bytes2read);
-            n++;
-            if (p[0] & 0x80) { /* RLE chunk */
-                for (int i = 0; i < j; i++) {
-                    mergeBytes(&(pixels[n]), &(p[1]), bytes2read);
-                    n++;
-                }
-            } else { /* Normal chunk */
-                for (int i = 0; i < j; i++) {
-                    for (int bi = 0; bi < bytes2read; bi++, dataC++)
-                        p[bi] = *dataC;
-
-                    mergeBytes(&(pixels[n]), p, bytes2read);
-                    n++;
-                }
-            }
-        }
-    }
-
-    mImg = QImage((uchar *)pixels, header.width, header.height, QImage::Format_ARGB32);
-    mImg = mImg.copy();
-
-    // I somehow expected the 5th bit to be 0x10 -> but Paul seems to have a 0th bit : )
-    if (!(header.imagedescriptor & 0x20))
-        mImg = DkImage::flipImage(mImg, Qt::Vertical);
-
-    delete[] pixels;
-
-    return true;
-}
-
-void DkTgaLoader::mergeBytes(Pixel *pixel, unsigned char *p, int bytes) const
-{
-    if (bytes == 4) {
-        pixel->r = p[0];
-        pixel->g = p[1];
-        pixel->b = p[2];
-        pixel->a = p[3];
-    } else if (bytes == 3) {
-        pixel->r = p[0];
-        pixel->g = p[1];
-        pixel->b = p[2];
-        pixel->a = 255;
-    } else if (bytes == 2) {
-        pixel->r = (p[0] & 0x1f) << 3;
-        pixel->g = ((p[1] & 0x03) << 6) | ((p[0] & 0xe0) >> 2);
-        pixel->b = (p[1] & 0x7c) << 1;
-        pixel->a = 255; // (p[1] & 0x80);
-    }
-}
-}
-
 }

@@ -2395,6 +2395,21 @@ void DkThumbScrollWidget::createToolbar()
     mFilterEdit->setPlaceholderText(tr("Filter Files (Ctrl + F)"));
     mFilterEdit->setMaximumWidth(250);
 
+    mFilterTimer = new QTimer(this);
+    mFilterTimer->setInterval(250);
+    mFilterTimer->setSingleShot(true);
+    connect(mFilterEdit, &QLineEdit::textChanged, this, [this] {
+        mFilterTimer->start();
+    });
+    connect(mFilterEdit, &QLineEdit::returnPressed, this, [this] {
+        mFilterTimer->stop();
+        emit filterChangedSignal(mFilterEdit->text());
+    });
+
+    connect(mFilterTimer, &QTimer::timeout, this, [this] {
+        emit filterChangedSignal(mFilterEdit->text());
+    });
+
     // right align search filters
     auto *spacer = new QWidget(this);
     spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
@@ -2504,6 +2519,18 @@ QRegion DkThumbScrollWidget::getFramelessMask() const
     return mask;
 }
 
+void DkThumbScrollWidget::setFolderFilter(const QString &filter)
+{
+    mFilterTimer->stop(); // prevent race when switching tabs
+
+    if (filter == mFilterEdit->text()) { // setText() moves cursor while editing
+        return;
+    }
+    // prevent filterChangeSignal, since can originate from loader
+    QSignalBlocker blocker(mFilterEdit);
+    mFilterEdit->setText(filter);
+}
+
 void DkThumbScrollWidget::setDir(const QString &dirPath)
 {
     if (isVisible())
@@ -2518,9 +2545,7 @@ void DkThumbScrollWidget::setVisible(bool visible)
 
         connectToActions(visible);
 
-        if (visible) {
-            mFilterEdit->setText("");
-        } else {
+        if (!visible) {
             mThumbsScene->cancelLoading();
         }
 
@@ -2588,7 +2613,6 @@ void DkThumbScrollWidget::connectToActions(bool activate)
                 &DkThumbScrollWidget::batchProcessFiles);
         connect(am.action(DkActionManager::preview_print), &QAction::triggered, this, &DkThumbScrollWidget::batchPrint);
 
-        connect(mFilterEdit, &QLineEdit::textChanged, this, &DkThumbScrollWidget::filterChangedSignal);
         connect(mView, &DkThumbsView::updateDirSignal, this, &DkThumbScrollWidget::updateDirSignal);
         connect(mThumbsScene, &DkThumbScene::selectionChanged, this, &DkThumbScrollWidget::enableSelectionActions);
     } else {
@@ -2641,7 +2665,6 @@ void DkThumbScrollWidget::connectToActions(bool activate)
                    this,
                    &DkThumbScrollWidget::batchPrint);
 
-        disconnect(mFilterEdit, &QLineEdit::textChanged, this, &DkThumbScrollWidget::filterChangedSignal);
         disconnect(mView, &DkThumbsView::updateDirSignal, this, &DkThumbScrollWidget::updateDirSignal);
         disconnect(mThumbsScene, &DkThumbScene::selectionChanged, this, &DkThumbScrollWidget::enableSelectionActions);
     }
@@ -2650,6 +2673,7 @@ void DkThumbScrollWidget::connectToActions(bool activate)
 void DkThumbScrollWidget::setFilterFocus() const
 {
     mFilterEdit->setFocus(Qt::MouseFocusReason);
+    mFilterEdit->selectAll();
 }
 
 void DkThumbScrollWidget::resizeEvent(QResizeEvent *event)
@@ -2943,12 +2967,15 @@ void DkRecentFilesWidget::updateList()
 {
     DkTimer dt;
 
-    DkRecentDirManager fm;
+    const DkRecentDirManager fm;
 
     auto *dummy = new QWidget(this);
     auto *l = new QVBoxLayout(dummy);
 
-    for (const auto &rd : fm.recentDirs()) {
+    const QList<DkRecentDir> dirs = fm.recentDirs();
+    mEmpty = dirs.empty();
+
+    for (const auto &rd : dirs) {
         auto *rf = new DkRecentDirWidget(rd, mThumbLoader, dummy);
         rf->setMaximumWidth(500);
         connect(rf, &DkRecentDirWidget::loadFileSignal, this, &DkRecentFilesWidget::loadFileSignal);
@@ -2967,6 +2994,9 @@ void DkRecentFilesWidget::updateList()
 void DkRecentFilesWidget::entryRemoved()
 {
     updateList();
+    if (mEmpty) {
+        emit emptySignal();
+    }
 }
 
 // -------------------------------------------------------------------- DkRecentDir
@@ -3062,6 +3092,12 @@ DkRecentDirManager::DkRecentDirManager()
         else
             mDirs[idx].update(recentDir);
     }
+}
+
+bool DkRecentDirManager::isEmpty()
+{
+    const auto &global = DkSettingsManager::param().global();
+    return global.pinnedFiles.empty() && global.recentFiles.empty();
 }
 
 QList<DkRecentDir> DkRecentDirManager::genFileLists(const QStringList &filePaths, bool pinned)

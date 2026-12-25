@@ -32,6 +32,7 @@
 #include <QTimer>
 
 #include "DkImageContainer.h"
+#include "DkSettings.h"
 
 #ifdef Q_OS_LINUX
 typedef unsigned char byte;
@@ -64,14 +65,11 @@ public:
     void rotateImage(double angle);
     QSharedPointer<DkImageContainerT> getCurrentImage() const;
     QString filePath() const;
-    QStringList getFileNames() const;
 
     QVector<QSharedPointer<DkImageContainerT>> getImages();
     void setImage(const QImage &img, const QString &editName);
     void setImage(QSharedPointer<DkImageContainerT> img);
     void setCurrentImage(QSharedPointer<DkImageContainerT> newImg);
-    void sort();
-    bool applyFileManagerSortOrder();
 
     // file selection
     void firstFile();
@@ -110,6 +108,21 @@ public:
         temporary, // saving temporary file
     };
 
+    SortMode sortMode() const
+    {
+        return mSortMode;
+    }
+
+    Qt::SortOrder sortOrder() const
+    {
+        return mSortOrder;
+    }
+
+    void sort(SortMode mode, Qt::SortOrder order);
+    void sortFromFileManager();
+
+    bool hasFile() const;
+
 signals:
     void updateSpinnerSignalDelayed(bool start = false, int timeDelayed = 700) const;
     void setPlayer(bool play) const;
@@ -117,11 +130,14 @@ signals:
     // new signals
     void imageUpdatedSignal(QSharedPointer<DkImageContainerT> image) const;
     void imageUpdatedSignal(int idx) const; // folder scrollbar needs that
-    void imageLoadedSignal(QSharedPointer<DkImageContainerT> image, bool loaded = true) const;
+    void loadStartedSignal(QSharedPointer<DkImageContainerT> image) const;
+    void imageLoadedSignal(QSharedPointer<DkImageContainerT> image, bool loaded) const;
     void showInfoSignal(const QString &msg, int time = 3000, int position = 0) const;
     void updateDirSignal(QVector<QSharedPointer<DkImageContainerT>> images) const;
     void imageHasGPSSignal(bool hasGPS) const;
     void saveStartedSignal(QSharedPointer<nmc::DkImageContainerT> imgC, nmc::DkImageLoader::SaveReason reason) const;
+    void filterChangedSignal(const QString &filter) const;
+    void sortChangedSignal(SortMode mode, Qt::SortOrder order) const;
 
 public slots:
     void undo();
@@ -165,17 +181,20 @@ public slots:
      * @note if there is no current image, it is set to the temporary file
      **/
     bool saveTempFile(const QImage &img, const QString &baseName, const QString &suffix, SaveReason reason);
+
+    QString folderFilter() const
+    {
+        return mFolderFilterString;
+    }
     void setFolderFilter(const QString &filter);
-    // load or update dir; emit updateDirSignal if there is a change
-    bool loadDir(const QString &newDirPath, bool scanRecursive = true);
-    void loadDirRecursive(const QString &newDirPath);
+
+    void loadDirRecursive(const QString &newDirPath); // FIXME: does not set current image
     void errorDialog(const QString &msg) const;
     void loadFileAt(int idx);
 
     // new slots
     void currentImageUpdated() const;
     void imageLoaded(bool loaded = false);
-    void imagesSorted();
 
     /**
      * promptSaveBeforeUnload checks whether the image has been edited,
@@ -195,15 +214,14 @@ public slots:
     void showOnMap();
 
 protected:
-    // functions
+    bool loadDir(const QString &newDirPath, bool scanRecursive = true);
     void connectActions(bool activate);
     void updateCacher(QSharedPointer<DkImageContainerT> imgC);
     int getSubFolderIdx(int fromIdx, bool forward) const;
     void updateHistory();
+    bool applyFileManagerSortOrder();
     void sortImages();
-    void sortImagesThreaded(QVector<QSharedPointer<DkImageContainerT>> images);
     void createImages(const DkFileInfoList &files, bool sort = true);
-    QVector<QSharedPointer<DkImageContainerT>> sortImages(QVector<QSharedPointer<DkImageContainerT>> images) const;
     void receiveUpdates(bool connectSignals);
 
     static QStringList getFoldersRecursive(const QString &dirPath);
@@ -214,7 +232,6 @@ protected:
     QSharedPointer<DkImageContainerT> findFile(const QString &filePath) const;
     int findFileIdx(const QString &filePath, const QVector<QSharedPointer<DkImageContainerT>> &images) const;
 
-    bool hasFile() const;
     QString fileName() const;
 
     void updateDirWatcher();
@@ -248,12 +265,11 @@ protected:
     QStringList mSubFolders;
     QVector<QSharedPointer<DkImageContainerT>> mImages;
     QSharedPointer<DkImageContainerT> mCurrentImage;
-    bool mSortingImages = false;
-    bool mSortingIsDirty = false;
     bool mOrientationWarningShown = false;
     bool mSaveOrientationWarningShown = false;
-    QFutureWatcher<QVector<QSharedPointer<DkImageContainerT>>> mCreateImageWatcher;
     QVector<QMetaObject::Connection> mActionConns;
     QSet<QString> mFileSet{};
+    SortMode mSortMode{};
+    Qt::SortOrder mSortOrder{};
 };
 }

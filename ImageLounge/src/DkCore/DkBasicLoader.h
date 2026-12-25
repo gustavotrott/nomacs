@@ -382,9 +382,6 @@ public:
                         QSharedPointer<QByteArray> ba = QSharedPointer<QByteArray>(),
                         const QByteArray &format = QByteArray());
 
-    bool loadPSD(const QString &filePath,
-                 QImage &img,
-                 QSharedPointer<QByteArray> ba = QSharedPointer<QByteArray>()) const;
     bool loadTIFF(const QString &filePath,
                   QImage &img,
                   QSharedPointer<QByteArray> ba = QSharedPointer<QByteArray>()) const;
@@ -405,11 +402,11 @@ protected:
                  QSharedPointer<QByteArray> ba = QSharedPointer<QByteArray>()) const;
 
     /**
-     * TGA image loader for Qt unsupported variants
+     * Load TGA from <qt-plugins>/imageformats/kimg_tga.so
      */
-    bool loadTGA(const QString &filePath,
-                 QImage &img,
-                 QSharedPointer<QByteArray> ba = QSharedPointer<QByteArray>()) const;
+    bool loadTGA_KImageFormats(const QString &filePath,
+                               QImage &img,
+                               QSharedPointer<QByteArray> ba = QSharedPointer<QByteArray>());
 
     /**
      * LibRAW image loader
@@ -441,44 +438,6 @@ protected:
 
 private:
     QSharedPointer<DkMetaDataT> lastMetaDataEdit() const;
-};
-
-namespace tga
-{
-typedef struct {
-    uint8_t r, g, b, a;
-} Pixel;
-
-typedef struct {
-    uint8_t idlength;
-    uint8_t colourmaptype;
-    uint8_t datatypecode;
-    uint16_t colourmaporigin;
-    uint16_t colourmaplength;
-    uint8_t colourmapdepth;
-    uint16_t x_origin;
-    uint16_t y_origin;
-    uint16_t width;
-    uint16_t height;
-    uint8_t bitsperpixel;
-    uint8_t imagedescriptor;
-} Header;
-
-class DkTgaLoader
-{
-public:
-    explicit DkTgaLoader(QSharedPointer<QByteArray> ba = QSharedPointer<QByteArray>());
-
-    QImage image() const;
-    bool load();
-
-private:
-    void mergeBytes(Pixel *pixel, unsigned char *p, int bytes) const;
-    bool load(QSharedPointer<QByteArray> ba);
-
-    QImage mImg;
-    QSharedPointer<QByteArray> mBa;
-};
 };
 
 // file downloader from: http://qt-project.org/wiki/Download_Data_from_URL

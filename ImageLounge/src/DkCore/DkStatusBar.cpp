@@ -30,6 +30,8 @@
 #include "DkActionManager.h"
 #include "DkSettings.h"
 
+#include <QFontDatabase>
+#include <QHBoxLayout>
 #include <QLabel>
 
 namespace nmc
@@ -46,16 +48,28 @@ void DkStatusBar::createLayout()
     mLabels.resize(status_end);
     setObjectName("DkStatusBar");
 
-    for (int idx = 0; idx < mLabels.size(); idx++) {
-        mLabels[idx] = new QLabel(this);
-        mLabels[idx]->setObjectName("statusBarLabel");
-        mLabels[idx]->hide();
+    // labels on the left side share one container, so that labels changing
+    // often (pixel info, animation frame) don't move the right-side labels
+    auto *leftWidget = new QWidget(this);
+    auto *leftLayout = new QHBoxLayout(leftWidget);
+    leftLayout->setContentsMargins(0, 0, 0, 0);
+    leftLayout->setSpacing(12);
+    addWidget(leftWidget);
 
-        if (idx == 0) {
-            // mLabels[idx]->setToolTip(tr("CTRL activates the crosshair cursor"));
-            addWidget(mLabels[idx]);
-        } else
-            addPermanentWidget(mLabels[idx]);
+    for (int idx = 0; idx < mLabels.size(); idx++) {
+        auto *label = new QLabel(this);
+        mLabels[idx] = label;
+        label->hide();
+
+        if (idx == status_frame_info) {
+            label->setObjectName("frameNumber"); // formatted in QSS
+        }
+
+        if (idx < status_file_info) {
+            leftLayout->addWidget(label);
+        } else {
+            addPermanentWidget(label);
+        }
     }
 
     hide();

@@ -67,7 +67,7 @@ Its main purpose is to provide Mac OS X "open file from finder"
 functionality for nomacs. It *has* to be catched on the
 QApplication level in the event().
 */
-class DkNomacsOSXEventFilter : public QObject
+class DllCoreExport DkNomacsOSXEventFilter : public QObject
 {
     Q_OBJECT
 
@@ -117,10 +117,8 @@ public slots:
     void openQuickLaunch();
     void openFileList();
     void saveFileList();
-    void changeSorting(bool change);
-    void setSortFromFileManager(bool fromFileManager);
     void goTo();
-    void find(bool filterAction = true);
+    void find();
     void extractImagesFromArchive();
     void trainFormat();
     void exportTiff();
@@ -304,7 +302,6 @@ private:
     QTimer *mWindowMaskTimer{};
     QRegion mWindowMask{};
     bool mUseWindowMask{};
-    bool mIsWayland{};
 };
 
 class DllCoreExport DkNoMacsContrast : public DkNoMacsSync

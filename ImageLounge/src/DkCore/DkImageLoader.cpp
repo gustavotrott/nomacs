@@ -77,25 +77,16 @@ DkImageLoader::DkImageLoader()
     connect(mDirWatcher, &QFileSystemWatcher::directoryChanged, this, &DkImageLoader::directoryChanged);
     connect(mDirWatcher, &QFileSystemWatcher::fileChanged, this, &DkImageLoader::directoryChanged); // for containers
 
-    mSortingIsDirty = false;
-    mSortingImages = false;
-
-    connect(&mCreateImageWatcher,
-            &QFutureWatcher<QVector<QSharedPointer<DkImageContainerT>>>::finished,
-            this,
-            &DkImageLoader::imagesSorted);
-
     mLoadDirTimer.setSingleShot(true);
     connect(&mLoadDirTimer, &QTimer::timeout, this, [this]() {
         loadDir(mCurrentDir, false);
     });
+
+    mSortMode = DkSettingsManager::param().global().sortMode;
+    mSortOrder = DkSettingsManager::param().global().sortDir;
 }
 
-DkImageLoader::~DkImageLoader()
-{
-    if (mCreateImageWatcher.isRunning())
-        mCreateImageWatcher.blockSignals(true);
-}
+DkImageLoader::~DkImageLoader() = default;
 
 bool DkImageLoader::updateDirContents(const DkFileInfoList &files)
 {
@@ -138,7 +129,6 @@ bool DkImageLoader::loadDir(const QString &newDirPath, bool scanRecursive)
         // new folder
         updated = true;
         mCurrentDir = newDirPath;
-        mFolderFilterString.clear(); // delete keywords -> otherwise user may be confused
 
         if (DkSettingsManager::param().global().sortFromFileManager)
             applyFileManagerSortOrder();
@@ -177,38 +167,6 @@ bool DkImageLoader::loadDir(const QString &newDirPath, bool scanRecursive)
 void DkImageLoader::loadDirRecursive(const QString &newDirPath)
 {
     this->loadDir(newDirPath, true);
-}
-
-void DkImageLoader::sortImagesThreaded(QVector<QSharedPointer<DkImageContainerT>> images)
-{
-    if (mSortingImages) {
-        mSortingIsDirty = true;
-        return;
-    }
-
-    mSortingIsDirty = false;
-    mSortingImages = true;
-    mCreateImageWatcher.setFuture(QtConcurrent::run([&, images] {
-        return sortImages(images);
-    }));
-
-    qDebug() << "sorting images threaded...";
-}
-
-void DkImageLoader::imagesSorted()
-{
-    mSortingImages = false;
-    mImages = mCreateImageWatcher.result();
-
-    if (mSortingIsDirty) {
-        qDebug() << "re-sorting because it's dirty...";
-        sortImagesThreaded(mImages);
-        return;
-    }
-
-    emitDirUpdated();
-
-    updateDirWatcher();
 }
 
 void DkImageLoader::updateDirWatcher()
@@ -257,14 +215,6 @@ void DkImageLoader::createImages(const DkFileInfoList &files, bool sort)
     }
 
     updateDirWatcher();
-}
-
-QVector<QSharedPointer<DkImageContainerT>> DkImageLoader::sortImages(
-    QVector<QSharedPointer<DkImageContainerT>> images) const
-{
-    // this is dead code and could crash, see sort() for a correct way to do it
-    // std::sort(images.begin(), images.end(), imageContainerLessThanPtr);
-    return images;
 }
 
 /**
@@ -340,8 +290,8 @@ QSharedPointer<DkImageContainerT> DkImageLoader::getSkippedImage(int skipIdx,
             // locate where it would be in sorted order
             qDebug() << "missing file" << mCurrentImage->filePath();
 
-            bool sortAscending = DkSettingsManager::param().global().sortDir == DkSettings::sort_ascending;
-            const auto isLessThan = DkImageContainer::compareFunc();
+            bool sortAscending = mSortOrder == Qt::AscendingOrder;
+            const auto isLessThan = DkImageContainer::compareFunc(mSortMode);
 
             currFileIdx = 0;
             for (; currFileIdx < mImages.size(); currFileIdx++) {
@@ -529,16 +479,6 @@ int DkImageLoader::findFileIdx(const QString &filePath, const QVector<QSharedPoi
     return -1;
 }
 
-QStringList DkImageLoader::getFileNames() const
-{
-    QStringList fileNames;
-
-    for (int idx = 0; idx < mImages.size(); idx++)
-        fileNames.append(QFileInfo(mImages[idx]->filePath()).fileName());
-
-    return fileNames;
-}
-
 QVector<QSharedPointer<DkImageContainerT>> DkImageLoader::getImages()
 {
     // support reading dir if image is not loaded yet (which always includes dir scan)
@@ -713,6 +653,7 @@ void DkImageLoader::setCurrentImage(QSharedPointer<DkImageContainerT> newImg)
 {
     if (signalsBlocked()) {
         mCurrentImage = newImg;
+        mCurrentDir = newImg ? newImg->dirPath() : "";
         return;
     }
 
@@ -836,6 +777,8 @@ void DkImageLoader::load(QSharedPointer<DkImageContainerT> image /* = QSharedPoi
     if (!loaded) {
         emit updateSpinnerSignalDelayed(false);
         emit imageLoadedSignal(mCurrentImage, false);
+    } else {
+        emit loadStartedSignal(mCurrentImage);
     }
 
     // if loaded is false, we definitively know that the file does not exist -> early exception here?
@@ -1575,7 +1518,7 @@ void DkImageLoader::directoryChanged(const QString &path)
  **/
 bool DkImageLoader::hasFile() const
 {
-    return mCurrentImage && mCurrentImage->exists();
+    return mCurrentImage && mCurrentImage->hasFile();
 }
 
 bool DkImageLoader::hasMovie() const
@@ -1794,6 +1737,16 @@ void DkImageLoader::updateCacher(QSharedPointer<DkImageContainerT> imgC)
     qDebug() << "[Cacher] created in" << dt << "(" << mem + totalMem << "MB)";
 }
 
+void DkImageLoader::sort(SortMode mode, Qt::SortOrder order)
+{
+    if (mode != mSortMode || order != mSortOrder) {
+        mSortMode = mode;
+        mSortOrder = order;
+        sortImages();
+        emitDirUpdated();
+    }
+}
+
 void DkImageLoader::sortImages()
 {
     for (auto &img : std::as_const(mImages))
@@ -1802,9 +1755,9 @@ void DkImageLoader::sortImages()
             return;
         }
 
-    bool ascending = DkSettingsManager::param().global().sortDir == DkSettings::sort_ascending;
+    bool ascending = mSortOrder == Qt::AscendingOrder;
 
-    auto cmp = DkImageContainer::compareFunc();
+    auto cmp = DkImageContainer::compareFunc(mSortMode);
 
     std::sort(mImages.begin(), mImages.end(), cmp);
     if (!ascending)
@@ -1814,7 +1767,8 @@ void DkImageLoader::sortImages()
 /**
  * Adopts the sort order the file manager (Finder, Explorer, ...) uses for the current folder.
  * If the file manager sorts by something nomacs cannot, the current order is kept and the user is told so.
- * @return true if the sort settings changed
+ * This does not sort yet.
+ * @return true if the sort order changed
  **/
 bool DkImageLoader::applyFileManagerSortOrder()
 {
@@ -1831,21 +1785,22 @@ bool DkImageLoader::applyFileManagerSortOrder()
     if (order.status != DkFileManagerSortOrder::found)
         return false;
 
-    auto &global = DkSettingsManager::param().global();
-    if (global.sortMode == order.sortMode && global.sortDir == order.sortDir)
+    if (mSortMode == order.sortMode && mSortOrder == order.sortDir)
         return false;
 
-    global.sortMode = order.sortMode;
-    global.sortDir = order.sortDir;
-    DkActionManager::instance().updateSortActions();
+    mSortMode = order.sortMode;
+    mSortOrder = order.sortDir;
+    emit sortChangedSignal(mSortMode, mSortOrder);
 
     return true;
 }
 
-void DkImageLoader::sort()
+void DkImageLoader::sortFromFileManager()
 {
-    sortImages();
-    emitDirUpdated();
+    if (applyFileManagerSortOrder()) {
+        sortImages();
+        emitDirUpdated();
+    }
 }
 
 void DkImageLoader::currentImageUpdated() const
@@ -1922,14 +1877,29 @@ QImage DkImageLoader::getPixmap()
 
 void DkImageLoader::setFolderFilter(const QString &filter)
 {
-    mFolderFilterString = filter;
-    mDirUpdated = true;
-    loadDir(mCurrentDir); // simulate a folder update operation
+    if (filter != mFolderFilterString) {
+        mFolderFilterString = filter;
+        mDirUpdated = true;
+        emit filterChangedSignal(mFolderFilterString);
+        if (!signalsBlocked()) { // prevent expensive reloads from background tabs
+            loadDir(mCurrentDir); // simulate a folder update operation
+        }
+    }
 }
 
 void DkImageLoader::setCurrentDir(const DkFileInfo &info)
 {
     Q_ASSERT(info.isDir());
+
+    QString path = info.path();
+    if (path == mCurrentDir) {
+        return;
+    }
+
+    if (signalsBlocked()) {
+        mCurrentDir = path;
+        return;
+    }
 
     if (loadDir(info.path())) {
         setCurrentImage(mImages.at(0));

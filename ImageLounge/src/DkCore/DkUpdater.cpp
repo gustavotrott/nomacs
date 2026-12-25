@@ -163,13 +163,15 @@ void DkUpdater::checkForUpdates()
     DkSettingsManager::param().save();
 
 #ifdef Q_OS_WIN
-    QUrl url("https://nomacs.org/version/version_win_stable");
+    // Enforce HTTPS must be set in the https://github.com/nomacs/nomacs.github.io/settings/pages
+    // otherwise https->http redirection will be rejected by NoLessSafeRedirectPolicy
+    QUrl url("https://nomacs.github.io/version/version_win_stable");
 #elif defined Q_OS_LINUX
-    QUrl url("https://nomacs.org/version/version_linux");
+    QUrl url("https://nomacs.github.io/version/version_linux");
 #elif defined Q_OS_MAC
-    QUrl url("https://nomacs.org/version/version_mac_stable");
+    QUrl url("https://nomacs.github.io/version/version_mac_stable");
 #else
-    QUrl url("https://nomacs.org/version/version");
+    QUrl url("https://nomacs.github.io/version/version");
 #endif
 
     // the proxy settings take > 2 sec on Win7
@@ -189,7 +191,10 @@ void DkUpdater::checkForUpdates()
 
     qDebug() << "checking for updates";
     connect(&mAccessManagerVersion, &QNetworkAccessManager::finished, this, &DkUpdater::replyFinished);
-    mReply = mAccessManagerVersion.get(QNetworkRequest(url));
+    QNetworkRequest request(url);
+    request.setMaximumRedirectsAllowed(2);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    mReply = mAccessManagerVersion.get(request);
     connect(mReply, &QNetworkReply::errorOccurred, this, &DkUpdater::replyError);
 }
 
@@ -256,7 +261,7 @@ void DkUpdater::replyFinished(QNetworkReply *reply)
             QString msg = tr("A new version") + " (" + sl[0] + ") " + tr("is available");
             msg = msg + "<br>" + tr("Do you want to download and install it now?");
             msg = msg + "<br>" + tr("For more information see ")
-                + " <a href=\"https://nomacs.org\">https://nomacs.org</a>";
+                + "<br><a href=\"https://github.com/nomacs/nomacs/releases/latest\">https://github.com/nomacs/nomacs/releases/latest</a>";
             mNomacsSetupUrl = url;
             mSetupVersion = version;
             qDebug() << "nomacs setup url:" << mNomacsSetupUrl;

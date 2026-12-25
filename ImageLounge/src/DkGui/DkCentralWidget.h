@@ -100,10 +100,16 @@ public:
     // than create a new tab
     bool useForNewImageTab() const;
 
+    void setUnavailable()
+    {
+        mAvailableForNewImage = false;
+    }
+
 protected:
     QSharedPointer<DkImageLoader> mImageLoader;
     int mTabIdx = 0;
     enum TabMode mTabMode = tab_recent_files;
+    bool mAvailableForNewImage = true;
 };
 
 class DkViewPort;
@@ -120,6 +126,8 @@ public:
 
     DkViewPort *getViewPort() const;
     DkThumbScrollWidget *getThumbScrollWidget() const;
+    DkBatchWidget *getBatchWidget() const;
+
     QString getCurrentDir() const;
     // return true if this instance should accept "open in new instance" requests w/o making another instance
     bool acceptsOpenInNewInstance() const;
@@ -139,6 +147,8 @@ public:
     static void tryRestart(const QStringList &args = {});
 
     QRegion getFramelessMask() const;
+    bool hasSavedTabs() const;
+
 signals:
     void imageUpdatedSignal(QSharedPointer<DkImageContainerT>) const;
     void imageHasGPSSignal(bool) const;
@@ -146,6 +156,7 @@ signals:
 
 public slots:
     void imageLoaded(QSharedPointer<DkImageContainerT> img);
+    void folderFilterChanged(const QString &filter);
     void currentTabChanged(int idx);
     void tabCloseRequested(int idx);
     void tabMoved(int from, int to);
@@ -174,6 +185,9 @@ public slots:
 
     void loadUrl(const QUrl &urls, bool newTab);
     void loadUrls(const QList<QUrl> &urls, const int maxUrlsToLoad = 20);
+
+    // load file from find/filter dialog
+    void loadSearchResult(const QString &path);
 
     void openBatch(const QStringList &selectedFiles = QStringList());
     void showBatch(bool show = true);
@@ -216,6 +230,9 @@ protected:
     DkBatchWidget *createBatch();
     void createViewPort();
 
+    void changeSorting(bool change);
+    void updateSortActions(SortMode sortMode, Qt::SortOrder sortOrder);
+
     enum {
         viewport_widget,
         thumbs_widget,
@@ -229,5 +246,6 @@ protected:
 private:
     DkThumbLoader mThumbLoader{};
     QWeakPointer<DkTabInfo> mPrevTab{};
+    void showEmpty();
 };
 }

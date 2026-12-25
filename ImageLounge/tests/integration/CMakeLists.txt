@@ -9,3 +9,30 @@ add_nomacs_test(
 if(TARGET nomacs_plugins)
     add_dependencies(test_shortcutsmodel nomacs_plugins)
 endif()
+
+add_nomacs_test(
+    test_pseudocolormenu
+    integration
+    DkPseudocolorMenu_test.cpp
+)
+
+add_nomacs_test(
+    test_batch_paste
+    integration
+    DkBatchPaste_test.cpp
+)
+target_link_libraries(test_batch_paste PRIVATE Qt${QT_VERSION_MAJOR}::Widgets)
+
+add_nomacs_test(
+    test_viewport_navigation
+    integration
+    DkViewportNavigation_test.cpp
+)
+target_link_libraries(test_viewport_navigation PRIVATE Qt${QT_VERSION_MAJOR}::Widgets)
+
+add_nomacs_test(
+    test_explorer
+    integration
+    DkExplorer_test.cpp
+)
+target_link_libraries(test_explorer PRIVATE Qt${QT_VERSION_MAJOR}::Widgets)

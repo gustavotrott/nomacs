@@ -146,14 +146,15 @@ DkSplashScreen::DkSplashScreen(QWidget *parent, Qt::WindowFlags flags)
         "<p style=\"color: #333; margin: 0; padding: 0;\">"
         "Flo was here und w&uuml;nscht<br>"
         "Stefan fiel Spa&szlig; w&auml;hrend<br>"
-        "Markus rockt... <br><br><br>"
+        "Markus rockt... <br><br>"
 
         "<a style=\"color: blue;\" href=\"https://github.com/nomacs/nomacs\">"
         "https://github.com/nomacs/nomacs</a><br>"
 
         "This program is licensed under<br>"
         "GNU General Public License v3<br>"
-        "&#169; Markus Diem, Stefan Fiel and Florian Kleber 2011-2020<br><br>"
+        "&#169; 2011-2020 Markus Diem, Stefan Fiel and Florian Kleber<br>"
+        "&#169; 2020-2026 The nomacs Developers<br><br>"
 
         "Press [ESC] to close</p>");
 
@@ -602,6 +603,7 @@ DkSearchDialog::DkSearchDialog(QWidget *parent, Qt::WindowFlags flags)
     : QDialog(parent, flags)
 {
     init();
+    setMode(Mode::find);
 }
 
 void DkSearchDialog::init()
@@ -622,141 +624,107 @@ void DkSearchDialog::init()
 
     mStringModel = new QStringListModel(this);
 
-    mResultListView = new QListView(this);
-    mResultListView->setObjectName("resultListView");
-    mResultListView->setModel(mStringModel);
-    mResultListView->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    mResultListView->setSelectionMode(QAbstractItemView::SingleSelection);
-    connect(mResultListView, &QListView::clicked, this, &DkSearchDialog::onResultListViewClicked);
-    connect(mResultListView, &QListView::doubleClicked, this, &DkSearchDialog::onResultListViewDoubleClicked);
+    mListView = new QListView(this);
+    mListView->setObjectName("resultListView");
+    mListView->setModel(mStringModel);
+    mListView->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    mListView->setSelectionMode(QAbstractItemView::SingleSelection);
+    connect(mListView, &QListView::clicked, this, &DkSearchDialog::onResultListViewClicked);
+    connect(mListView, &QListView::doubleClicked, this, &DkSearchDialog::onResultListViewDoubleClicked);
 
     mFilterButton = new QPushButton(tr("&Filter"), this);
     connect(mFilterButton, &QPushButton::pressed, this, &DkSearchDialog::onFilterButtonPressed);
 
     mButtons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, Qt::Horizontal);
-    mButtons->button(QDialogButtonBox::Ok)->setDefault(true);
     mButtons->button(QDialogButtonBox::Ok)->setText(tr("F&ind"));
-    mButtons->addButton(mFilterButton, QDialogButtonBox::ActionRole);
+    mButtons->addButton(mFilterButton, QDialogButtonBox::ApplyRole);
 
     connect(mButtons, &QDialogButtonBox::accepted, this, &DkSearchDialog::accept);
     connect(mButtons, &QDialogButtonBox::rejected, this, &DkSearchDialog::reject);
 
     layout->addWidget(mSearchBar);
-    layout->addWidget(mResultListView);
+    layout->addWidget(mListView);
     layout->addWidget(mButtons);
+
+    setTabOrder(mSearchBar, mListView);
+    setTabOrder(mListView, mButtons);
 
     mSearchBar->setFocus(Qt::MouseFocusReason);
 }
 
-void DkSearchDialog::setFiles(const QStringList &fileList)
+void DkSearchDialog::setFiles(const DkFileInfoList &fileList)
 {
     mFileList = fileList;
-    mResultList = fileList;
-    mStringModel->setStringList(makeViewable(fileList));
+    mFilteredList = fileList;
+    reload(DisplayMode::partial);
 }
 
-void DkSearchDialog::setPath(const QString &dirPath)
+void DkSearchDialog::setMode(Mode mode)
 {
-    mPath = dirPath;
+    bool okDefault = (mode == Mode::find);
+    mButtons->button(QDialogButtonBox::Ok)->setDefault(okDefault);
+    mButtons->button(QDialogButtonBox::Cancel)->setDefault(false);
+    mFilterButton->setDefault(!okDefault);
 }
 
-bool DkSearchDialog::filterPressed() const
+void DkSearchDialog::loadFile(const QModelIndex &modelIndex)
 {
-    return mIsFilterPressed;
+    int resultIdx = modelIndex.row();
+    QString filePath = mFilteredList.value(resultIdx).path();
+    if (!filePath.isEmpty()) {
+        emit loadFileSignal(filePath);
+    }
 }
 
 void DkSearchDialog::onSearchBarTextChanged(const QString &text)
 {
-    DkTimer dt;
-
-    if (text == mCurrentSearch)
+    if (text == mCurrentSearch) {
         return;
-
-    mResultList = DkUtils::filterStringList(text, mFileList);
-    qDebug() << "searching [" << text << "] - converted to individual keywords [" << text.split(" ")
-             << "] takes: " << dt;
+    }
     mCurrentSearch = text;
 
-    if (mResultList.empty()) {
-        QStringList answerList;
-        answerList.append(tr("No Matching Items"));
-        mStringModel->setStringList(answerList);
-
-        mResultListView->setProperty("empty", true);
-
-        mFilterButton->setEnabled(false);
-        mButtons->button(QDialogButtonBox::Ok)->setEnabled(false);
-    } else {
-        mFilterButton->setEnabled(true);
-        mButtons->button(QDialogButtonBox::Ok)->setEnabled(true);
-        mStringModel->setStringList(makeViewable(mResultList));
-        mResultListView->selectionModel()->setCurrentIndex(mStringModel->index(0, 0),
-                                                           QItemSelectionModel::SelectCurrent);
-        mResultListView->setProperty("empty", false);
-    }
-
-    mResultListView->style()->unpolish(mResultListView);
-    mResultListView->style()->polish(mResultListView);
-    mResultListView->update();
-
-    qDebug() << "searching takes (total): " << dt;
+    mFilteredList = DkFileInfo::filterList(mCurrentSearch, mFileList);
+    reload(DisplayMode::partial);
 }
 
 void DkSearchDialog::onResultListViewDoubleClicked(const QModelIndex &modelIndex)
 {
     if (modelIndex.data().toString() == mEndMessage) {
-        mStringModel->setStringList(makeViewable(mResultList, true));
+        reload(DisplayMode::full);
+        return;
+    }
+    if (mFilteredList.isEmpty()) {
         return;
     }
 
-    emit loadFileSignal(QFileInfo(mPath, modelIndex.data().toString()).absoluteFilePath());
-    close();
+    accept();
 }
 
 void DkSearchDialog::onResultListViewClicked(const QModelIndex &modelIndex)
 {
-    if (modelIndex.data().toString() == mEndMessage)
-        mStringModel->setStringList(makeViewable(mResultList, true));
+    if (modelIndex.data().toString() == mEndMessage) {
+        reload(DisplayMode::full);
+    }
 }
 
 void DkSearchDialog::accept()
 {
-    if (mResultListView->selectionModel()->currentIndex().data().toString() == mEndMessage) {
-        mStringModel->setStringList(makeViewable(mResultList, true));
+    QModelIndex modelIndex = mListView->selectionModel()->currentIndex();
+    if (modelIndex.data().toString() == mEndMessage) {
+        reload(DisplayMode::full);
         return;
     }
-
     updateHistory();
-
-    // ok load the selected file
-    QString fileName = mResultListView->selectionModel()->currentIndex().data().toString();
-    qDebug() << "opening filename: " << fileName;
-
-    if (!fileName.isEmpty())
-        emit loadFileSignal(QFileInfo(mPath, fileName).absoluteFilePath());
-
+    loadFile(modelIndex);
     QDialog::accept();
 }
 
 void DkSearchDialog::onFilterButtonPressed()
 {
-    filterSignal(mCurrentSearch);
-    mIsFilterPressed = true;
-    DkSearchDialog::accept();
-    done(filter_button);
-}
-
-void DkSearchDialog::setDefaultButton(int defaultButton /* = find_button */)
-{
-    if (defaultButton == find_button) {
-        mButtons->button(QDialogButtonBox::Ok)->setAutoDefault(true);
-        mButtons->button(QDialogButtonBox::Cancel)->setAutoDefault(false);
-        mFilterButton->setAutoDefault(false);
-    } else if (defaultButton == filter_button) {
-        mButtons->button(QDialogButtonBox::Ok)->setAutoDefault(false);
-        mButtons->button(QDialogButtonBox::Cancel)->setAutoDefault(false);
-        mFilterButton->setAutoDefault(true);
-    }
+    updateHistory();
+    emit filterSignal(mCurrentSearch);
+    loadFile(mListView->selectionModel()->currentIndex());
+    done(QDialogButtonBox::StandardButton::Apply);
 }
 
 void DkSearchDialog::updateHistory()
@@ -771,23 +739,39 @@ void DkSearchDialog::updateHistory()
     // searchBar->setCompleter(history);
 }
 
-QStringList DkSearchDialog::makeViewable(const QStringList &resultList, bool forceAll)
+void DkSearchDialog::reload(DisplayMode mode)
 {
-    QStringList answerList;
-
-    // if size > 1000 it gets slow -> cut at 1000 and make an entry for 'expand'
-    if (!forceAll && resultList.size() > 1000) {
-        for (int idx = 0; idx < 1000; idx++)
-            answerList.append(resultList[idx]);
-        answerList.append(mEndMessage);
-
-        mAllDisplayed = false;
-    } else {
-        mAllDisplayed = true;
-        answerList = resultList;
+    const int maxFiles = 1000;
+    DkFileInfoList files;
+    switch (mode) {
+    case DisplayMode::partial:
+        // if size > 1000 it gets slow -> cut at 1000 and make an entry for 'expand'
+        files = mFilteredList.mid(0, maxFiles);
+        break;
+    case DisplayMode::full:
+        files = mFilteredList;
+        break;
     }
 
-    return answerList;
+    QStringList viewList;
+    for (auto &fileInfo : std::as_const(files)) {
+        viewList.append(fileInfo.fileName());
+    }
+
+    bool empty = viewList.isEmpty();
+    if (empty) {
+        viewList.append(tr("No Matching Items"));
+    }
+    if (mode == DisplayMode::partial && mFilteredList.size() > maxFiles) {
+        viewList.append(mEndMessage);
+    }
+
+    mStringModel->setStringList(viewList);
+    mListView->selectionModel()->setCurrentIndex(mStringModel->index(0, 0), QItemSelectionModel::SelectCurrent);
+    mListView->setProperty("empty", empty); // for italic text (QSS)
+    mListView->setStyleSheet("/**/"); // recompute style for dynamic selector
+    mFilterButton->setEnabled(!empty);
+    mButtons->button(QDialogButtonBox::Ok)->setEnabled(!empty);
 }
 
 // DkResizeDialog --------------------------------------------------------------------
@@ -2078,25 +2062,23 @@ void DkUpdateDialog::init()
 
 void DkUpdateDialog::createLayout()
 {
-    setFixedWidth(320);
-    setFixedHeight(150);
     setWindowTitle(tr("nomacs updater"));
 
-    auto *gridlayout = new QGridLayout;
     upperLabel = new QLabel;
     upperLabel->setOpenExternalLinks(true);
 
-    auto *lowerWidget = new QWidget;
-    auto *hbox = new QHBoxLayout;
     okButton = new QPushButton(tr("Install Now"));
     cancelButton = new QPushButton(tr("Cancel"));
-    hbox->addStretch();
-    hbox->addWidget(okButton);
-    hbox->addWidget(cancelButton);
-    lowerWidget->setLayout(hbox);
 
+    auto *bbox = new QDialogButtonBox{};
+    bbox->addButton(okButton, QDialogButtonBox::AcceptRole);
+    bbox->addButton(cancelButton, QDialogButtonBox::RejectRole);
+
+    int leftMargin = style()->pixelMetric(QStyle::PM_LayoutLeftMargin, nullptr, this);
+    auto *gridlayout = new QGridLayout;
+    gridlayout->setSpacing(leftMargin);
     gridlayout->addWidget(upperLabel, 0, 0);
-    gridlayout->addWidget(lowerWidget, 1, 0);
+    gridlayout->addWidget(bbox, 1, 0);
 
     setLayout(gridlayout);
 }

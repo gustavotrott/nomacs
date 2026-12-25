@@ -144,21 +144,21 @@ FileManager detectFileManager()
 /**
  * Maps the sort key of a file manager to a nomacs sort mode
  **/
-std::optional<int> toSortMode(QString key)
+std::optional<SortMode> toSortMode(QString key)
 {
     key = key.toLower();
     key.remove("thunar_column_");
 
     if (key == "name" || key == "text")
-        return DkSettings::sort_filename;
+        return SortMode::filename;
     if (key == "date_modified" || key == "modification date" || key == "mtime" || key == "date_modified_with_time"
         || key == "modificationtime" || key == "date")
-        return DkSettings::sort_date_modified;
+        return SortMode::date_modified;
     if (key == "date_created" || key == "creation date" || key == "btime" || key == "date_created_with_time"
         || key == "creationtime" || key == "crtime")
-        return DkSettings::sort_date_created;
+        return SortMode::date_created;
     if (key == "size" || key == "size_in_bytes")
-        return DkSettings::sort_file_size;
+        return SortMode::file_size;
 
     return {};
 }
@@ -567,7 +567,7 @@ DkFileManagerSortOrder fileManagerSortOrder(const QString &dirPath)
     }
 
     qInfo() << "[DkFileManagerSort]" << dir << "file manager:" << displayName(fm) << "sort key:" << order.sortKey
-            << "status:" << order.status << "mode:" << order.sortMode << "dir:" << order.sortDir;
+            << "status:" << order.status << "mode:" << static_cast<int>(order.sortMode) << "dir:" << order.sortDir;
 
     return order;
 }

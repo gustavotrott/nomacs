@@ -217,8 +217,6 @@ DkViewPort::DkViewPort(DkThumbLoader *thumbLoader, QWidget *parent)
 
 DkViewPort::~DkViewPort()
 {
-    mController->closePlugin(false, true);
-
     mManipulatorWatcher.cancel();
     mManipulatorWatcher.blockSignals(true);
 }
@@ -260,6 +258,11 @@ void DkViewPort::updateLoadedImage()
         // modified image (for view), may differ from lastImage after rotate
         setImage(mLoader->getPixmap());
     }
+}
+
+void DkViewPort::onLoadStarted(QSharedPointer<DkImageContainerT> image)
+{
+    Q_UNUSED(image);
 }
 
 void DkViewPort::onImageLoaded(QSharedPointer<DkImageContainerT> image, bool loaded)
@@ -311,8 +314,6 @@ void DkViewPort::onImageLoaded(QSharedPointer<DkImageContainerT> image, bool loa
 
 void DkViewPort::setImage(const QImage &newImg)
 {
-    mDisabledBackground = false;
-
     // calling show here fixes issues with the HUD
     // FIXME: would update() be better or is this still needed?
     show();
@@ -338,7 +339,7 @@ void DkViewPort::setImage(const QImage &newImg)
     if (mLoader->hasSvg() && !mLoader->isEdited())
         loadSvg();
 
-    mImgRect = QRectF(QPointF(), getImageSize());
+    // mImgRect = QRectF(QPointF(), getImageSize());
 
     DkActionManager::instance().enableImageActions(!newImg.isNull());
 
@@ -346,6 +347,7 @@ void DkViewPort::setImage(const QImage &newImg)
         mController->imagePresenceChanged(isImageLoaded);
 
     updateImageMatrix(static_cast<DkSettings::keepZoom>(DkSettingsManager::param().display().keepZoom));
+    controlImagePosition();
 
     mController->getPlayer()->startTimer();
     emit viewImageChanged();
@@ -747,6 +749,9 @@ void DkViewPort::applyManipulator()
         return;
     }
 
+    // remember the last manipulator, also initialize the dock to this manipulator
+    DkSettingsManager::param().global().lastManipulatorId = mpl->action()->objectName();
+
     // show the dock (in case it's not shown yet)
     if (mplExt) {
         am.action(DkActionManager::panel_edit_image)->setChecked(true);
@@ -915,8 +920,7 @@ void DkViewPort::paintEvent(QPaintEvent *event)
         // now disable world matrix for overlay display
         painter.setWorldMatrixEnabled(false);
     } else {
-        if (!mDisabledBackground)
-            eraseBackground(painter);
+        eraseBackground(painter);
     }
 
     // draw the cropping rect
@@ -1033,6 +1037,7 @@ void DkViewPort::loadMovie()
     qInfo() << "[movie] loaded animation:" << fileInfo.fileName();
 
     connect(mMovie.data(), &QMovie::frameChanged, this, QOverload<>::of(&DkViewPort::update));
+    connect(mMovie.data(), &QMovie::frameChanged, this, &DkViewPort::updateMovieFrameInfo);
     mMovie->start();
 
     emit movieLoadedSignal(true);
@@ -1126,6 +1131,26 @@ void DkViewPort::stopMovie()
 
     mMovie = {};
     mMovieIo = {};
+
+    DkStatusBarManager::instance().setMessage("", DkStatusBar::status_frame_info);
+}
+
+void DkViewPort::updateMovieFrameInfo(int frameNumber)
+{
+    if (!mMovie || frameNumber < 0) {
+        return;
+    }
+
+    // frameCount() is 0 if the format can't tell the number of frames in advance
+    const int frameCount = mMovie->frameCount();
+    QString msg;
+    if (frameCount > 0 && frameNumber < frameCount) {
+        msg = QString{"%1/%2f"}.arg(frameNumber + 1).arg(frameCount);
+    } else {
+        msg = QString{"%1f"}.arg(frameNumber + 1);
+    }
+
+    DkStatusBarManager::instance().setMessage(msg, DkStatusBar::status_frame_info);
 }
 
 void DkViewPort::drawPolygon(QPainter &painter, const QPolygon &polygon)
@@ -1259,13 +1284,28 @@ void DkViewPort::mouseMoveEvent(QMouseEvent *event)
 {
     if (DkSettingsManager::param().display().showNavigation && event->modifiers() == Qt::NoModifier
         && event->buttons() == Qt::NoButton) {
-        int left = qMin(100, qRound(0.1 * width()));
-        int right = qMax(width() - 100, qRound(0.9 * width()));
+        const QWidget *canvas = viewport();
+        const int edgeBand = qMin(100, qRound(0.1 * canvas->width()));
+        int left = edgeBand;
+        int right = canvas->width() - edgeBand;
 
-        if (event->pos().x() < left) {
+        auto *preview = mController->getFilePreview();
+        if (preview->isActive()) {
+            // Mouse moves over the thumbnail strip do not always reach the viewport.
+            if (preview->getWindowPosition() == DkFadeWidget::pos_west) {
+                const QPoint previewEnd(preview->width(), 0);
+                left = qMin(canvas->mapFromGlobal(preview->mapToGlobal(previewEnd)).x() + edgeBand, right);
+            } else if (preview->getWindowPosition() == DkFadeWidget::pos_east) {
+                const int previewStart = canvas->mapFromGlobal(preview->mapToGlobal(QPoint())).x();
+                right = qMax(previewStart - edgeBand, left);
+            }
+        }
+
+        const int mouseX = canvas->mapFromGlobal(event->globalPosition().toPoint()).x();
+        if (mouseX < left) {
             mNextButton->hide();
             mPrevButton->show();
-        } else if (event->pos().x() > right) {
+        } else if (mouseX > right) {
             mNextButton->show();
             mPrevButton->hide();
         } else {
@@ -1471,9 +1511,11 @@ QRegion DkViewPort::getFramelessMask() const
     const QWidget *wnd = topLevelWidget();
 
     // add image
-    QRect r = getImageViewRect().toRect();
-    r.moveTopLeft(this->mapTo(wnd, r.topLeft()));
-    mask += r;
+    if (!mImgStorage.isEmpty()) {
+        QRect r = getImageViewRect().toRect();
+        r.moveTopLeft(this->mapTo(wnd, r.topLeft()));
+        mask += r;
+    }
 
     // add hud widgets
     mask += getController()->getFramelessMask();
@@ -1695,7 +1737,6 @@ bool DkViewPort::unloadImage()
 void DkViewPort::deactivate()
 {
     setImage(QImage());
-    mDisabledBackground = true;
 }
 
 void DkViewPort::loadFile(const QString &filePath)
@@ -1924,6 +1965,12 @@ void DkViewPort::connectLoader(QSharedPointer<DkImageLoader> loader, bool connec
 
     if (connectSignals) {
         connect(loader.data(),
+                &DkImageLoader::loadStartedSignal,
+                this,
+                &DkViewPort::onLoadStarted,
+                Qt::UniqueConnection);
+
+        connect(loader.data(),
                 &DkImageLoader::imageLoadedSignal,
                 this,
                 &DkViewPort::onImageLoaded,
@@ -1974,6 +2021,8 @@ void DkViewPort::connectLoader(QSharedPointer<DkImageLoader> loader, bool connec
                 loader.data(),
                 &DkImageLoader::loadFileAt);
     } else {
+        disconnect(loader.data(), &DkImageLoader::loadStartedSignal, this, &DkViewPort::onLoadStarted);
+
         disconnect(loader.data(), &DkImageLoader::imageLoadedSignal, this, &DkViewPort::onImageLoaded);
 
         disconnect(loader.data(),
@@ -2059,6 +2108,7 @@ DkViewPortFrameless::DkViewPortFrameless(DkThumbLoader *thumbLoader, QWidget *pa
     mStartIcons.append(QIcon{":/nomacs/img/dir.svg"});
 
     mResetWhenZoomPastFit = false;
+    mDrawFramelessUI = true;
 }
 
 DkBaseViewPort::ZoomPos DkViewPortFrameless::calcZoomCenter(const QPointF &center, double /* unused */) const
@@ -2099,7 +2149,19 @@ void DkViewPortFrameless::paintEvent(QPaintEvent *event)
 
 void DkViewPortFrameless::resizeEvent(QResizeEvent *event)
 {
+    // If the change in area is small, probably fullscreen/window state change,
+    // keep the image position unchanged since it probably won't go out of view.
+    QSize oldSize = event->oldSize();
+    QSize newSize = event->size();
+    int widthChange = std::abs(oldSize.width() - newSize.width());
+    int heightChange = std::abs(oldSize.height() - newSize.height());
+    if (widthChange < 100 && heightChange < 100) {
+        mPreventRecentering = true;
+    }
+
     DkViewPort::resizeEvent(event);
+
+    mPreventRecentering = false;
 
     mStartActionsRects.clear();
     mStartActionsIcons.clear();
@@ -2141,10 +2203,11 @@ void DkViewPortFrameless::eraseBackground(QPainter &painter) const
         painter.setWorldMatrixEnabled(true);
     }
 
-    if (!mImgStorage.isEmpty())
+    if (!mImgStorage.isEmpty() || !mDrawFramelessUI) {
         return;
+    }
 
-    painter.setWorldTransform(mImgMatrix);
+    painter.setWorldMatrixEnabled(false);
     painter.setBrush(QColor(127, 144, 144, 200));
     painter.setPen(QColor(100, 100, 100, 255));
 
@@ -2165,12 +2228,35 @@ void DkViewPortFrameless::eraseBackground(QPainter &painter) const
         painter.drawText(tmpRect, text);
     }
 
-    QString infoText = tr("Press F10 to exit Frameless view");
+    QString shortcutText = DkActionManager::instance().action(DkActionManager::view_frameless)->shortcut().toString();
+    QString infoText = tr("Press %1 to exit Frameless view").arg(shortcutText);
     QRectF tmpRect = QRectF{mStartBgRect.left() + 50.0,
                             mStartBgRect.bottom() - 40.0,
                             mStartBgRect.width() - 100.0,
                             20.0};
     painter.drawText(tmpRect, infoText);
+    painter.setWorldMatrixEnabled(true);
+}
+
+void DkViewPortFrameless::onLoadStarted(QSharedPointer<DkImageContainerT> image)
+{
+    mDrawFramelessUI = false;
+    DkViewPort::onLoadStarted(image);
+}
+
+void DkViewPortFrameless::onImageLoaded(QSharedPointer<DkImageContainerT> image, bool loaded)
+{
+    Q_UNUSED(image)
+    if (!loaded && mImgStorage.isEmpty()) {
+        mDrawFramelessUI = true;
+    }
+    DkViewPort::onImageLoaded(image, loaded);
+}
+
+void DkViewPortFrameless::deactivate()
+{
+    DkViewPort::deactivate();
+    mDrawFramelessUI = true;
 }
 
 void DkViewPortFrameless::drawFrame(QPainter &painter)
@@ -2203,11 +2289,11 @@ QRegion DkViewPortFrameless::getFramelessMask() const
     QRegion mask = DkViewPort::getFramelessMask();
 
     // NOTE: same condition as eraseBackground()
-    if (!mImgStorage.isEmpty()) {
+    if (!mImgStorage.isEmpty() || !mDrawFramelessUI) {
         return mask;
     }
 
-    QRect r = mImgMatrix.mapRect(mStartBgRect).toRect();
+    QRect r = mStartBgRect.toRect();
     QPoint p = r.topLeft();
     p = this->mapTo(topLevelWidget(), p);
     QRegion bitmapMask = mBgMask;
@@ -2228,8 +2314,8 @@ void DkViewPortFrameless::mousePressEvent(QMouseEvent *event)
 
 void DkViewPortFrameless::mouseReleaseEvent(QMouseEvent *event)
 {
-    if (mImgStorage.isEmpty()) {
-        QPointF pos = mImgMatrix.inverted().map(event->pos());
+    if (mImgStorage.isEmpty() && mDrawFramelessUI) {
+        QPointF pos = event->pos();
 
         for (int idx = 0; idx < mStartActionsRects.size(); idx++) {
             if (mStartActionsRects[idx].contains(pos)) {
@@ -2248,9 +2334,10 @@ void DkViewPortFrameless::mouseReleaseEvent(QMouseEvent *event)
 
 void DkViewPortFrameless::mouseMoveEvent(QMouseEvent *event)
 {
-    if (mImgStorage.isEmpty()) {
-        QPointF pos = mImgMatrix.inverted().map(event->pos());
+    if (mImgStorage.isEmpty() && mDrawFramelessUI) {
+        event->accept();
 
+        QPointF pos = event->pos();
         int idx;
         for (idx = 0; idx < mStartActionsRects.size(); idx++) {
             if (mStartActionsRects[idx].contains(pos)) {
@@ -2259,9 +2346,11 @@ void DkViewPortFrameless::mouseMoveEvent(QMouseEvent *event)
             }
         }
 
-        //// TODO: change if closed hand cursor is present...
-        // if (idx == startActionsRects.size())
-        //	setCursor(Qt::OpenHandCursor);
+        if (idx == mStartActionsRects.size()) {
+            unsetCursor();
+        }
+
+        return;
     }
 
     if (DkStatusBarManager::instance().statusbar()->isVisible())
@@ -2272,6 +2361,9 @@ void DkViewPortFrameless::mouseMoveEvent(QMouseEvent *event)
         QPointF dxy = (cPos - mPosGrab);
         mPosGrab = cPos;
         moveViewInWidgetCoords(dxy);
+    } else if (window()->isFullScreen()) {
+        unsetCursor();
+        mHideCursorTimer->start();
     }
 
     QGraphicsView::mouseMoveEvent(event);
@@ -2291,6 +2383,10 @@ void DkViewPortFrameless::controlImagePosition()
 
 void DkViewPortFrameless::centerImage()
 {
+    if (mPreventRecentering) {
+        return;
+    }
+    DkViewPort::centerImage();
 }
 
 // DkViewPortContrast --------------------------------------------------------------------
