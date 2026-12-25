@@ -74,7 +74,7 @@ struct DkFileManagerSortOrder {
  * Returns how the folder dirPath is sorted in the file manager.
  *
  * - macOS: Finder view settings (.DS_Store of the folder, or Finder's default view settings)
- * - Windows: Explorer, from an open Explorer window showing the folder, else from the saved folder view state
+ * - Windows: Explorer, from the open Explorer window showing the folder
  * - Linux/BSD: the default file manager (Nautilus, Nemo, Caja, Thunar, Dolphin, PCManFM-Qt)
  *
  * Only sort keys nomacs supports can be mapped (name, date modified, date created, size); other keys

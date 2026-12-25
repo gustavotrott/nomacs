@@ -16,7 +16,6 @@ target_link_libraries(${DLL_CORE_NAME} shlwapi)
 target_link_libraries(
     ${DLL_CORE_NAME}
     ole32
-    oleaut32
     shell32
     propsys
     uuid
