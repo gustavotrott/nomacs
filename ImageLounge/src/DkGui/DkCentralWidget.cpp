@@ -140,6 +140,11 @@ void DkTabInfo::loadSettings(const QSettings &settings)
     } else {
         mImageLoader->setCurrentDir(info);
     }
+
+    // the saved sort order wins over the file manager's
+    if (settings.contains("tabSortMode")) {
+        mImageLoader->keepSortOrderOnLoad(mImageLoader->getDirPath());
+    }
 }
 
 void DkTabInfo::saveSettings(QSettings &settings) const
@@ -1146,6 +1151,7 @@ void DkCentralWidget::openBatch(const QStringList &selectedFiles)
         if (dirPath == currLoader->getDirPath()) {
             bwLoader->setFolderFilter(currLoader->folderFilter());
             bwLoader->sort(currLoader->sortMode(), currLoader->sortOrder());
+            bwLoader->keepSortOrderOnLoad(dirPath);
         }
         bwLoader->activate(true);
         bwLoader->setCurrentDir(dirPath);

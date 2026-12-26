@@ -115,6 +115,8 @@ bool DkImageLoader::loadDir(const QString &newDirPath, bool scanRecursive)
     DkTimer dt;
     DkFileInfo info(newDirPath);
     bool updated = false; // only emit signal if we touch mImages
+    const bool keepSortOrder = newDirPath == mKeepSortOrderDir;
+    mKeepSortOrderDir.clear(); // only valid for one load, so reloading adopts the file manager's order
 
     if (mDirUpdated && newDirPath == mCurrentDir) {
         // folder changed signal was emitted
@@ -130,7 +132,7 @@ bool DkImageLoader::loadDir(const QString &newDirPath, bool scanRecursive)
         updated = true;
         mCurrentDir = newDirPath;
 
-        if (DkSettingsManager::param().global().sortFromFileManager)
+        if (!keepSortOrder && DkSettingsManager::param().global().sortFromFileManager)
             applyFileManagerSortOrder();
 
         DkFileInfoList files;
@@ -1793,6 +1795,11 @@ bool DkImageLoader::applyFileManagerSortOrder()
     emit sortChangedSignal(mSortMode, mSortOrder);
 
     return true;
+}
+
+void DkImageLoader::keepSortOrderOnLoad(const QString &dirPath)
+{
+    mKeepSortOrderDir = dirPath;
 }
 
 void DkImageLoader::sortFromFileManager()

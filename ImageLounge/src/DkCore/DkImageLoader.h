@@ -121,6 +121,12 @@ public:
     void sort(SortMode mode, Qt::SortOrder order);
     void sortFromFileManager();
 
+    /**
+     * @brief keep the current sort order if dirPath is the next dir to be loaded, even if the file manager
+     *        uses a different one (e.g. the sort order was restored with the tab)
+     */
+    void keepSortOrderOnLoad(const QString &dirPath);
+
     bool hasFile() const;
 
 signals:
@@ -271,5 +277,6 @@ protected:
     QSet<QString> mFileSet{};
     SortMode mSortMode{};
     Qt::SortOrder mSortOrder{};
+    QString mKeepSortOrderDir; // dir that does not adopt the file manager's sort order when loaded next
 };
 }
